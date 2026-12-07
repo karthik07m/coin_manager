@@ -38,12 +38,8 @@ class QuickStatsWidget extends StatelessWidget {
     return AppColors.positive;
   }
 
-  String _statusText(double budgetUsedPercent, double paceDelta) {
-    if (budgetUsedPercent >= 100) return 'Over budget';
-    if (paceDelta > 15) return 'Spending fast';
-    if (budgetUsedPercent >= 80 || paceDelta > 6) return 'Watch it';
-    return 'On track';
-  }
+  String _statusText(double budgetUsedPercent, double paceDelta) =>
+      BudgetPeriod.pace(budgetUsedPercent, paceDelta).label;
 
   @override
   Widget build(BuildContext context) {
@@ -60,7 +56,7 @@ class QuickStatsWidget extends StatelessWidget {
         final allMonthExpenses = transactionProvider.transactions
             .where((transaction) =>
                 transaction.isExpense &&
-                !transaction.isTransfer &&
+                !transaction.excludedFromTotals &&
                 !transaction.date.isBefore(startDate) &&
                 !transaction.date.isAfter(endDate))
             .toList();

@@ -22,6 +22,36 @@ class Debt {
   final DateTime createdOn;
   late DateTime modifiedOn;
 
+  /// Interest charged by the payments made so far. Not stored: replayed from
+  /// the payment rows whenever a debt is read (see [applyInterest]).
+  double interestAccrued = 0;
+
+  /// A monthly loan with a rate charges a month's interest with each payment.
+  bool get accruesInterest => isRecurring && (interestRate ?? 0) > 0;
+
+  double get _monthlyRate => accruesInterest ? interestRate! / 1200 : 0;
+
+  /// Largest payment accepted: the balance plus the interest it would charge.
+  double get maxPayment => getRemainingAmount() * (1 + _monthlyRate);
+
+  /// Replays [payments] (oldest first) against the principal.
+  /// ponytail: one month of interest per recorded payment, so skipped months
+  /// charge nothing and two payments in a month charge twice. Accrue by date
+  /// if lenders' statements stop matching.
+  void applyInterest(List<double> payments) {
+    interestAccrued = 0;
+    if (!accruesInterest) return;
+    // Anything marked paid without a payment row came off the principal.
+    var balance =
+        amount - (amountPaid - payments.fold<double>(0, (a, b) => a + b));
+    for (final payment in payments) {
+      if (balance <= 0) break;
+      final interest = balance * _monthlyRate;
+      interestAccrued += interest;
+      balance += interest - payment;
+    }
+  }
+
   Debt({
     required this.id,
     required this.title,
@@ -101,25 +131,16 @@ class Debt {
     this.recurringAmount = recurringAmount;
     modifiedOn = DateTime.now();
 
-    // Update status based on payment
-    if (amountPaid >= amount) {
-      status = DebtStatus.paid;
-    } else if (dueDate != null &&
-        DateTime.now().isAfter(dueDate) &&
-        amountPaid < amount) {
-      status = DebtStatus.overdue;
-    } else {
-      status = DebtStatus.active;
-    }
+    updateStatus();
   }
 
   double getRemainingAmount() {
-    return amount - amountPaid;
+    return amount + interestAccrued - amountPaid;
   }
 
   double getProgressPercentage() {
     if (amount == 0) return 0;
-    return (amountPaid / amount * 100).clamp(0, 100);
+    return ((amount - getRemainingAmount()) / amount * 100).clamp(0, 100);
   }
 
   // Days until dueDate (date-only, ignoring time of day).
@@ -133,11 +154,11 @@ class Debt {
   }
 
   void updateStatus() {
-    if (amountPaid >= amount) {
+    final days = getDaysUntilDue();
+    if (getRemainingAmount() <= 0.005) {
       status = DebtStatus.paid;
-    } else if (dueDate != null &&
-        DateTime.now().isAfter(dueDate as DateTime) &&
-        amountPaid < amount) {
+    } else if (days != null && days < 0) {
+      // Due today is not late yet.
       status = DebtStatus.overdue;
     } else {
       status = DebtStatus.active;

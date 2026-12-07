@@ -19,10 +19,14 @@ class DebtFormScreen extends StatefulWidget {
   final String? debtId;
   final bool isLiability;
 
+  /// Called after a save with the saved debt's side.
+  final ValueChanged<bool>? onSaved;
+
   const DebtFormScreen({
     super.key,
     this.debtId,
     this.isLiability = true,
+    this.onSaved,
   });
 
   @override
@@ -40,6 +44,8 @@ class _DebtFormScreenState extends State<DebtFormScreen> {
   late TextEditingController _recurringAmountController;
 
   DateTime? _dueDate;
+  // When the money moved, for a loan booked against an account.
+  DateTime _loanDate = DateTime.now();
   late bool _isLiability;
   bool _isRecurring = false;
   Debt? _existingDebt;
@@ -336,8 +342,21 @@ class _DebtFormScreenState extends State<DebtFormScreen> {
     );
   }
 
+  String _titleOrDefault() {
+    final typed = _titleController.text.trim();
+    if (typed.isNotEmpty) return typed;
+    final name = _debtorNameController.text.trim();
+    return _isLiability ? 'Borrowed from $name' : 'Lent to $name';
+  }
+
   Future<void> _saveDebt() async {
-    if (_isSaving || !_formKey.currentState!.validate()) return;
+    if (_isSaving) return;
+    if (!_formKey.currentState!.validate()) {
+      // The failing field is at the top, off screen from the Save button.
+      Scrollable.ensureVisible(_formKey.currentContext!,
+          duration: const Duration(milliseconds: 250));
+      return;
+    }
 
     final amount =
         double.tryParse(_amountController.text.replaceAll(',', '').trim());
@@ -355,7 +374,9 @@ class _DebtFormScreenState extends State<DebtFormScreen> {
       return;
     }
 
-    if (amountPaid > amount) {
+    // Recorded payments are already validated, and with interest they can
+    // legitimately add up to more than the principal.
+    if (_paymentCount == 0 && amountPaid > amount) {
       _showFormError('Amount paid cannot be greater than total amount');
       return;
     }
@@ -393,7 +414,7 @@ class _DebtFormScreenState extends State<DebtFormScreen> {
         // Update existing debt
         final updatedDebt = Debt.fromMap(_existingDebt!.toMap());
         updatedDebt.update(
-          title: _titleController.text.trim(),
+          title: _titleOrDefault(),
           amount: amount,
           amountPaid: amountPaid,
           debtorName: _debtorNameController.text.trim(),
@@ -426,7 +447,8 @@ class _DebtFormScreenState extends State<DebtFormScreen> {
           }
         }
       } else {
-        final title = _titleController.text.trim();
+        final title = _titleOrDefault();
+        final typedTitle = _titleController.text.trim();
         final debtorName = _debtorNameController.text.trim();
 
         // Book the loan against an account as a transaction so balances reflect
@@ -439,13 +461,16 @@ class _DebtFormScreenState extends State<DebtFormScreen> {
               (isExpense ? defaultExpenseCat : defaultIncomeCat);
           final loanTxn = Transaction.createNew(
             id: newId(),
-            title: _isLiability
-                ? 'Borrowed from $debtorName · $title'
-                : 'Lent to $debtorName · $title',
+            title: [
+              _isLiability
+                  ? 'Borrowed from $debtorName'
+                  : 'Lent to $debtorName',
+              if (typedTitle.isNotEmpty) typedTitle,
+            ].join(' · '),
             amount: amount,
             categoryId: categoryId,
             accountId: _selectedAccountId!,
-            date: DateTime.now(),
+            date: _loanDate,
             isExpense: isExpense,
           );
           loanTransaction = loanTxn;
@@ -489,6 +514,7 @@ class _DebtFormScreenState extends State<DebtFormScreen> {
           backgroundColor: AppColors.positive,
         ),
       );
+      widget.onSaved?.call(debt.isLiability);
       Navigator.pop(context);
     } catch (error) {
       if (mounted) {
@@ -685,6 +711,7 @@ class _DebtFormScreenState extends State<DebtFormScreen> {
           padding: const EdgeInsets.all(AppDimensions.spacing16),
           child: Form(
             key: _formKey,
+            autovalidateMode: AutovalidateMode.onUserInteraction,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -716,31 +743,6 @@ class _DebtFormScreenState extends State<DebtFormScreen> {
 
                 const SizedBox(height: AppDimensions.spacing20),
 
-                // Title Field
-                TextFormField(
-                  controller: _titleController,
-                  decoration: InputDecoration(
-                    labelText: 'Title',
-                    hintText: 'e.g., Car Loan, Personal Loan',
-                    prefixIcon: const Icon(Icons.title),
-                    filled: true,
-                    fillColor: context.appSurface,
-                    border: OutlineInputBorder(
-                      borderRadius:
-                          BorderRadius.circular(AppDimensions.radiusMedium),
-                      borderSide: BorderSide.none,
-                    ),
-                  ),
-                  validator: (value) {
-                    if (value == null || value.isEmpty) {
-                      return 'Please enter a title';
-                    }
-                    return null;
-                  },
-                ),
-
-                const SizedBox(height: AppDimensions.spacing16),
-
                 // Debtor Name Field
                 TextFormField(
                   controller: _debtorNameController,
@@ -764,6 +766,25 @@ class _DebtFormScreenState extends State<DebtFormScreen> {
                     }
                     return null;
                   },
+                ),
+
+                const SizedBox(height: AppDimensions.spacing16),
+
+                // Title Field
+                TextFormField(
+                  controller: _titleController,
+                  decoration: InputDecoration(
+                    labelText: 'Title (optional)',
+                    hintText: 'e.g., Car Loan, Personal Loan',
+                    prefixIcon: const Icon(Icons.title),
+                    filled: true,
+                    fillColor: context.appSurface,
+                    border: OutlineInputBorder(
+                      borderRadius:
+                          BorderRadius.circular(AppDimensions.radiusMedium),
+                      borderSide: BorderSide.none,
+                    ),
+                  ),
                 ),
 
                 const SizedBox(height: AppDimensions.spacing16),
@@ -959,7 +980,7 @@ class _DebtFormScreenState extends State<DebtFormScreen> {
                                   ),
                                 ),
                                 Text(
-                                  'For subscriptions, loan payments, etc.',
+                                  'For loan instalments. With an interest rate, each payment covers a month of interest first.',
                                   style: AppTextStyles.caption.copyWith(
                                     color: context.textSecondary,
                                   ),
@@ -1080,6 +1101,25 @@ class _DebtFormScreenState extends State<DebtFormScreen> {
             ],
           ),
           if (_bookAsTransaction) ...[
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.event_rounded),
+              title: Text(
+                  'Money moved on ${DateFormat('MMM dd, yyyy').format(_loanDate)}',
+                  style: AppTextStyles.bodyMedium),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () async {
+                final picked = await showDatePicker(
+                  context: context,
+                  initialDate: _loanDate,
+                  firstDate: DateTime(2000),
+                  lastDate: DateTime.now(),
+                );
+                if (picked != null && mounted) {
+                  setState(() => _loanDate = picked);
+                }
+              },
+            ),
             const SizedBox(height: AppDimensions.spacing12),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 14),

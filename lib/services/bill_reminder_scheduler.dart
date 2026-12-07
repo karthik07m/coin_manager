@@ -64,8 +64,8 @@ class BillReminderScheduler {
     final items = <_ReminderItem>[];
 
     try {
-      final upcoming =
-          await TransactionDBHelper().getAllUpcomingRecurringTransactions();
+      final upcoming = await TransactionDBHelper()
+          .getAllUpcomingRecurringTransactions(includeToday: true);
       for (final t in billsNeedingReminder(upcoming, windowEnd)) {
         final due = DateTime(t.date.year, t.date.month, t.date.day);
         items.add(_ReminderItem(due, t.title, t.amount));

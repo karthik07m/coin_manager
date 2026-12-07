@@ -28,7 +28,16 @@ class _DebtListScreenState extends State<DebtListScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    // Open on the side that has something in it.
+    final debts = context.read<DebtProvider>();
+    bool unpaid(Debt d) => d.status != DebtStatus.paid;
+    _tabController = TabController(
+        length: 2,
+        vsync: this,
+        initialIndex:
+            !debts.liabilities.any(unpaid) && debts.receivables.any(unpaid)
+                ? 1
+                : 0);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       Provider.of<DebtProvider>(context, listen: false).loadDebtsFromDB();
     });
@@ -104,11 +113,13 @@ class _DebtListScreenState extends State<DebtListScreen>
         },
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () {
-          Navigator.push(
+        onPressed: () async {
+          await Navigator.push(
             context,
             PageTransitions.fadeUp(DebtFormScreen(
                 isLiability: _tabController.index == 0,
+                onSaved: (isLiability) =>
+                    _tabController.animateTo(isLiability ? 0 : 1),
               ),
             ),
           );

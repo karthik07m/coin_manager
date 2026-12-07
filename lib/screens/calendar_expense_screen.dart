@@ -133,7 +133,7 @@ class _CalendarExpenseScreenState extends State<CalendarExpenseScreen>
           double maxExpense = 0;
           transactionsByDay.forEach((day, transactions) {
             final dayExpense = transactions
-                .where((t) => t.isExpense)
+                .where((t) => t.isExpense && !t.excludedFromTotals)
                 .fold(0.0, (sum, t) => sum + transactionProvider.baseAmount(t));
             if (dayExpense > maxExpense) maxExpense = dayExpense;
           });
@@ -146,7 +146,7 @@ class _CalendarExpenseScreenState extends State<CalendarExpenseScreen>
 
           transactionsByDay.forEach((day, transactions) {
             final dayExpense = transactions
-                .where((t) => t.isExpense)
+                .where((t) => t.isExpense && !t.excludedFromTotals)
                 .fold(0.0, (sum, t) => sum + transactionProvider.baseAmount(t));
             totalExpenses += dayExpense;
             if (dayExpense > 0) daysWithTransactions++;
@@ -534,10 +534,10 @@ class _DayDetailsSheet extends StatelessWidget {
         Provider.of<TransactionProvider>(context, listen: false);
 
     final totalExpenses = transactions
-        .where((t) => t.isExpense)
+        .where((t) => t.isExpense && !t.excludedFromTotals)
         .fold(0.0, (sum, t) => sum + txProvider.baseAmount(t));
     final totalIncome = transactions
-        .where((t) => !t.isExpense)
+        .where((t) => !t.isExpense && !t.excludedFromTotals)
         .fold(0.0, (sum, t) => sum + txProvider.baseAmount(t));
 
     return DraggableScrollableSheet(

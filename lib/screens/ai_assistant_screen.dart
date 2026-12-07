@@ -138,7 +138,8 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
   /// This month's budget and what has been spent against it, measured on
   /// the budget's own basis so the assistant quotes the number the budget
   /// screen shows.
-  static ({double total, double spent}) monthBudget(BuildContext context) {
+  static ({double total, double spent, double outside}) monthBudget(
+      BuildContext context) {
     final transactionProvider =
         Provider.of<TransactionProvider>(context, listen: false);
     final budgetProvider =
@@ -151,11 +152,11 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
     final monthEnd = BudgetPeriod.endOfMonth(now);
     final monthKey = BudgetPeriod.keyFor(now);
     final total = budgetProvider.effectiveTotalBudget(monthKey);
-    final spent = BudgetScopeSummary.compute(
+    final summary = BudgetScopeSummary.compute(
       monthExpenses: transactionProvider.transactions
           .where((t) =>
               t.isExpense &&
-              !t.isTransfer &&
+              !t.excludedFromTotals &&
               !t.date.isBefore(monthStart) &&
               !t.date.isAfter(monthEnd))
           .toList(),
@@ -165,8 +166,12 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
         categories: categoryProvider.categories,
         budgetFor: (name) => budgetProvider.getBudget(name, monthKey),
       ),
-    ).countedSpent;
-    return (total: total, spent: spent);
+    );
+    return (
+      total: total,
+      spent: summary.countedSpent,
+      outside: summary.unbudgetedSpent,
+    );
   }
 
   Future<void> _send() async {
@@ -199,6 +204,7 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
       transactionProvider: transactionProvider,
       budgetTotal: budget.total,
       budgetSpent: budget.spent,
+      budgetOutside: budget.outside,
     );
 
     _scrollToBottom();
@@ -258,16 +264,20 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                         final left = ai.creditsRemaining;
                         final lowOnCredits =
                             settings.aiAssistantEnabled && left != null && left <= 20;
+                        final unreachable =
+                            settings.aiAssistantEnabled && ai.cloudUnreachable;
                         return Text(
                           lowOnCredits
                               ? '$left cloud AI request${left == 1 ? '' : 's'} left this month'
-                              : settings.aiAssistantEnabled
-                                  ? 'Cloud AI enabled · Beta'
-                                  : 'On-device assistant · Beta',
+                              : unreachable
+                                  ? 'Cloud AI unreachable · basics still work'
+                                  : settings.aiAssistantEnabled
+                                      ? 'Plain-English questions · cloud AI on'
+                                      : 'Works offline · on your phone',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: AppTextStyles.caption.copyWith(
-                            color: lowOnCredits
+                            color: lowOnCredits || unreachable
                                 ? AppColors.warning
                                 : context.textSecondary,
                           ),
@@ -354,48 +364,73 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
   Widget _buildEmptyState(BuildContext context) {
     // Chips only. The old "Quick actions" grid prefilled a word ("Add expense
     // ") into the input and left the user to type the rest, which is slower
-    // than just typing "coffee 150" — six cards of it read as instructions
-    // for a syntax nobody needs.
-    return ListView(
-      padding: const EdgeInsets.all(AppDimensions.spacing16),
-      children: [
-        _SectionLabel('Try asking'),
-        const SizedBox(height: AppDimensions.spacing12),
-        Wrap(
+    // than just typing "coffee 5".
+    final settings = context.watch<SettingsProvider>();
+    final cloudUnreachable = context.watch<AiAssistantProvider>().cloudUnreachable;
+    final ex = AiAssistantProvider.examplesFor(settings.currencyCode);
+
+    Widget chips(List<String> prompts) => Wrap(
           spacing: AppDimensions.spacing8,
           runSpacing: AppDimensions.spacing8,
           children: [
-            for (final question in _starterQuestions)
+            for (final prompt in prompts)
               _SuggestionChip(
-                label: question,
-                onTap: () => _submitPrompt(question),
+                label: prompt,
+                onTap: () => _submitPrompt(prompt),
               ),
           ],
+        );
+    Widget caption(String text) => Center(
+          child: Text(
+            text,
+            textAlign: TextAlign.center,
+            style: AppTextStyles.caption.copyWith(
+              color: context.textSecondary,
+              letterSpacing: 0,
+            ),
+          ),
+        );
+
+    // Logging was only a grey caption under nine analysis questions, so a
+    // new user never saw the chat's most useful trick.
+    final log = [
+      _SectionLabel('Log spending'),
+      const SizedBox(height: AppDimensions.spacing12),
+      chips(['Coffee ${ex.coffee}', 'Lunch ${ex.lunch} yesterday']),
+      const SizedBox(height: AppDimensions.spacing8),
+      caption('Or type your own. Nothing is saved until you tap Save.'),
+    ];
+    final ask = [
+      _SectionLabel('Ask about your money'),
+      const SizedBox(height: AppDimensions.spacing12),
+      chips(_starterQuestions),
+    ];
+    // With an empty ledger every question answers "nothing recorded", so a
+    // new user starts with logging.
+    final isNew = context.watch<TransactionProvider>().transactions.isEmpty;
+
+    return ListView(
+      padding: const EdgeInsets.all(AppDimensions.spacing16),
+      children: [
+        Text(
+          'Ask about your money, or log spending in plain words.',
+          style: AppTextStyles.bodyMedium.copyWith(
+            color: context.textPrimary,
+            letterSpacing: 0,
+          ),
         ),
         const SizedBox(height: AppDimensions.spacing20),
-        Center(
-          child: Text(
-            'Or just type it: "coffee 150", "rent 25000 every month".',
-            textAlign: TextAlign.center,
-            style: AppTextStyles.caption.copyWith(
-              color: context.textSecondary,
-              letterSpacing: 0,
-            ),
-          ),
-        ),
-        const SizedBox(height: AppDimensions.spacing16),
-        Center(
-          child: Text(
-            context.watch<SettingsProvider>().aiAssistantEnabled
-                ? 'Cloud AI is on. Manage it in the menu above.'
-                : 'On-device mode · Your commands stay on your phone',
-            textAlign: TextAlign.center,
-            style: AppTextStyles.caption.copyWith(
-              color: context.textSecondary,
-              letterSpacing: 0,
-            ),
-          ),
-        ),
+        ...(isNew ? log : ask),
+        const SizedBox(height: AppDimensions.spacing20),
+        ...(isNew ? ask : log),
+        const SizedBox(height: AppDimensions.spacing20),
+        caption(!settings.aiAssistantEnabled
+            ? 'On-device mode · Your commands stay on your phone'
+            : cloudUnreachable
+                ? 'Cloud AI can\'t be reached right now. Everything above '
+                    'still works on your phone.'
+                : 'Cloud AI reads free-form questions the phone can\'t. '
+                    'Turn it off in the menu above.'),
       ],
     );
   }
@@ -574,6 +609,19 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                             letterSpacing: 0,
                           ),
                         ),
+                        if (message.more != null)
+                          TextButton(
+                            style: TextButton.styleFrom(
+                              padding: EdgeInsets.zero,
+                              minimumSize: const Size(0, 36),
+                            ),
+                            onPressed: () => context
+                                .read<AiAssistantProvider>()
+                                .showMore(message),
+                            child: Text(
+                              'Show ${'\n'.allMatches(message.more!).length + 1} more',
+                            ),
+                          ),
                         if (draft != null && hasActiveDraft) ...[
                           const SizedBox(height: AppDimensions.spacing12),
                           const _TransactionDraftCard(),
@@ -680,7 +728,7 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                             decoration: InputDecoration(
                               hintText: _isListening
                                   ? 'Listening…'
-                                  : 'Try "coffee 150" or "how\'s my budget?"',
+                                  : 'Try "coffee ${AiAssistantProvider.examplesFor(context.watch<SettingsProvider>().currencyCode).coffee}" or "how\'s my budget?"',
                               // One line, ellipsized: under Inter's wider
                               // metrics the hint wrapped and grew the bar.
                               hintMaxLines: 1,
@@ -757,15 +805,13 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
 }
 
 const _starterQuestions = [
+  'What can you do?',
   'How much did I spend this week?',
   'How\'s my budget?',
-  'Biggest expense this month',
   'What\'s my net worth?',
   'My spending habits',
   'Compare this month vs last',
-  'Top category this month',
   'Upcoming bills',
-  'Show recent transactions',
 ];
 
 class _SectionLabel extends StatelessWidget {

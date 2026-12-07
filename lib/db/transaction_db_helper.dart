@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 import '../models/transaction.dart' as trans_model;
 import 'account_db_helper.dart';
+import 'debt_db_helper.dart';
 
 class TransactionDBHelper {
   static final TransactionDBHelper _instance = TransactionDBHelper._internal();
@@ -366,14 +367,29 @@ class TransactionDBHelper {
     }
   }
 
+  /// Marks the rows the Debt Tracker booked as loans or repayments.
+  Future<List<trans_model.Transaction>> markLoans(
+      List<trans_model.Transaction> rows) async {
+    var ids = const <String>{};
+    try {
+      ids = await DebtDBHelper().getLinkedTransactionIds();
+    } catch (e) {
+      debugPrint('Loan links unavailable: $e');
+    }
+    for (final t in rows) {
+      t.isLoan = ids.contains(t.id);
+    }
+    return rows;
+  }
+
   Future<List<trans_model.Transaction>> getTransactions() async {
     var dbClient = await database;
     try {
       final List<Map<String, dynamic>> transactions =
           await dbClient.query(tableName, orderBy: '$columnDate DESC');
-      return transactions
+      return markLoans(transactions
           .map((map) => trans_model.Transaction.fromMap(map))
-          .toList();
+          .toList());
     } catch (e) {
       debugPrint('TransactionDB error: $e');
       return [];
@@ -389,7 +405,9 @@ class TransactionDBHelper {
         whereArgs: [id],
       );
       if (maps.isNotEmpty) {
-        return trans_model.Transaction.fromMap(maps.first);
+        return (await markLoans(
+                [trans_model.Transaction.fromMap(maps.first)]))
+            .single;
       }
     } catch (e) {
       debugPrint('TransactionDB error: $e');
@@ -586,36 +604,13 @@ class TransactionDBHelper {
     DateTime? startDate,
     DateTime? endDate,
   }) async {
-    var dbClient = await database;
-    try {
-      List<String> whereClauses = ["$columnIsExpense = ${isExpense ? 1 : 0}"];
-      List<dynamic> whereArgs = [];
-
-      if (startDate != null) {
-        whereClauses.add("$columnDate >= ?");
-        whereArgs.add(startDate.toIso8601String());
-      }
-      if (endDate != null) {
-        whereClauses.add("$columnDate <= ?");
-        whereArgs.add(endDate.toIso8601String());
-      }
-
-      String whereClause = whereClauses.join(' AND ');
-      String query =
-          "SELECT SUM($columnAmount) AS total FROM $tableName WHERE $whereClause";
-
-      List<Map<String, dynamic>> result =
-          await dbClient.rawQuery(query, whereArgs);
-
-      if (result.isNotEmpty && result.first['total'] != null) {
-        return result.first['total'] as double;
-      }
-
-      return 0.0;
-    } catch (e) {
-      debugPrint('TransactionDB error: $e');
-      return 0.0;
-    }
+    final rows = await getTransactionsByType(isExpense: isExpense);
+    return rows
+        .where((t) =>
+            !t.excludedFromTotals &&
+            (startDate == null || !t.date.isBefore(startDate)) &&
+            (endDate == null || !t.date.isAfter(endDate)))
+        .fold<double>(0.0, (sum, t) => sum + t.amount);
   }
 
   Future<double> getTotalExpensesByPeriod({
@@ -673,9 +668,9 @@ class TransactionDBHelper {
         orderBy: '$columnDate DESC',
       );
 
-      return transactions
+      return markLoans(transactions
           .map((map) => trans_model.Transaction.fromMap(map))
-          .toList();
+          .toList());
     } catch (e) {
       debugPrint('TransactionDB error: $e');
       return [];
@@ -771,41 +766,23 @@ class TransactionDBHelper {
   /// Recurring entries still due before the end of this month — income as
   /// well as expenses, since both are things the user is expecting.
   Future<List<trans_model.Transaction>>
-      getUpcomingRecurringTransactions() async {
-    var dbClient = await database;
-    try {
-      final now = DateTime.now();
-      final today = DateTime(now.year, now.month, now.day);
-      final firstDayOfNextMonth = DateTime(now.year, now.month + 1, 1);
-
-      final List<Map<String, dynamic>> transactions = await dbClient.query(
-        tableName,
-        where:
-            '$columnIsRecurring = 1 AND $columnDate >= ? AND $columnDate < ?',
-        whereArgs: [
-          today.toIso8601String(),
-          firstDayOfNextMonth.toIso8601String()
-        ],
-        orderBy: '$columnDate ASC',
-        limit: 5,
-      );
-      return transactions
-          .map((map) => trans_model.Transaction.fromMap(map))
-          .toList();
-    } catch (e) {
-      debugPrint('TransactionDB error: $e');
-      return [];
-    }
-  }
+      getUpcomingRecurringTransactions() async =>
+          (await getAllUpcomingRecurringTransactions()).take(5).toList();
 
   /// Get ALL upcoming recurring transactions (no limit) for full-screen view.
   /// Includes income as well as expenses.
-  Future<List<trans_model.Transaction>>
-      getAllUpcomingRecurringTransactions() async {
+  ///
+  /// Starts tomorrow: a row dated today is already in the ledger and counted
+  /// as spent, so listing it here showed today's rent as both paid and
+  /// "still to come" (and the budget projection added it twice). Reminders
+  /// pass [includeToday] so a bill due today still gets its heads-up.
+  Future<List<trans_model.Transaction>> getAllUpcomingRecurringTransactions(
+      {bool includeToday = false}) async {
     var dbClient = await database;
     try {
       final now = DateTime.now();
-      final today = DateTime(now.year, now.month, now.day);
+      final from =
+          DateTime(now.year, now.month, now.day + (includeToday ? 0 : 1));
       final firstDayOfNextMonth = DateTime(now.year, now.month + 1, 1);
 
       final List<Map<String, dynamic>> transactions = await dbClient.query(
@@ -813,7 +790,7 @@ class TransactionDBHelper {
         where:
             '$columnIsRecurring = 1 AND $columnDate >= ? AND $columnDate < ?',
         whereArgs: [
-          today.toIso8601String(),
+          from.toIso8601String(),
           firstDayOfNextMonth.toIso8601String()
         ],
         orderBy: '$columnDate ASC',

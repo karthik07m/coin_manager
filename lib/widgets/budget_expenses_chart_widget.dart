@@ -114,7 +114,7 @@ class _BudgetExpensesChartWidgetState extends State<BudgetExpensesChartWidget>
           totalBudget,
           (t) =>
               t.isExpense &&
-              !t.isTransfer &&
+              !t.excludedFromTotals &&
               (!isCategoryScoped || budgetedIds.contains(t.categoryId)),
         );
 

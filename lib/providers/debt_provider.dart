@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import '../db/debt_db_helper.dart';
 import '../models/activity_log.dart';
 import '../providers/transaction_provider.dart';
@@ -24,8 +24,13 @@ class DebtProvider with ChangeNotifier {
   /// The debt a transaction was booked for, or null for a plain transaction.
   DebtLink? linkFor(String transactionId) => _links[transactionId];
 
+  /// Fired when a transaction becomes, or stops being, a loan or repayment.
+  /// Wired to TransactionProvider.refreshLoanFlags() in main.
+  Future<void> Function()? onLinksChanged;
+
   Future<void> _refreshLinks() async {
     final rows = await _dbHelper.getTransactionLinks();
+    final previous = _links.keys.toSet();
     _links = {
       for (final row in rows)
         row['transaction_id'] as String: DebtLink(
@@ -37,6 +42,7 @@ class DebtProvider with ChangeNotifier {
           ),
         ),
     };
+    if (!setEquals(previous, _links.keys.toSet())) await onLinksChanged?.call();
   }
 
   static String _linkLabel(
@@ -83,7 +89,8 @@ class DebtProvider with ChangeNotifier {
 
   double get netPosition => totalReceivables - totalLiabilities;
 
-  int get activeDebtCount => activeDebts.length;
+  /// Every unpaid debt; an overdue one is still owed.
+  int get activeDebtCount => _debts.length - paidDebts.length;
 
   int get overdueDebtCount => overdueDebts.length;
 
@@ -243,7 +250,6 @@ class DebtProvider with ChangeNotifier {
       if (debt != null) {
         debt.amountPaid =
             (debt.amountPaid - payment.amount).clamp(0, double.infinity);
-        debt.updateStatus();
         debt.modifiedOn = DateTime.now();
         await _dbHelper.updateDebt(debt);
       }
@@ -310,7 +316,7 @@ class DebtProvider with ChangeNotifier {
       if (debt == null) return false;
 
       // If there's remaining amount, record it as a payment
-      final remaining = debt.getRemainingAmount();
+      final remaining = debt.maxPayment;
       if (remaining > 0) {
         final payment = DebtPayment.createNew(
           id: newId(),
@@ -367,7 +373,10 @@ class DebtProvider with ChangeNotifier {
     DebtStatus? status,
   }) {
     var filtered = _debts.where((debt) => debt.isLiability == isLiability);
-    if (status != null) {
+    if (status == DebtStatus.active) {
+      // "Active" means still owed, so overdue debts show up too.
+      filtered = filtered.where((debt) => debt.status != DebtStatus.paid);
+    } else if (status != null) {
       filtered = filtered.where((debt) => debt.status == status);
     }
     return filtered.toList();

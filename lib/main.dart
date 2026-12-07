@@ -44,6 +44,7 @@ import 'screens/recurring_manager_screen.dart';
 import 'utilities/page_transitions.dart';
 import 'widgets/app_lock_gate.dart';
 
+import 'services/dev_api_server.dart';
 import 'services/notification_service.dart';
 
 void main() async {
@@ -95,8 +96,13 @@ class MyApp extends StatelessWidget {
         ChangeNotifierProvider(
           create: (context) => SettingsProvider(),
         ),
-        ChangeNotifierProvider(
+        // Loans are kept out of income/expense totals, so linking or unlinking
+        // one has to refresh them.
+        ChangeNotifierProxyProvider<TransactionProvider, DebtProvider>(
           create: (context) => DebtProvider(),
+          update: (context, transactionProvider, debtProvider) =>
+              debtProvider!
+                ..onLinksChanged = transactionProvider.refreshLoanFlags,
         ),
         ChangeNotifierProvider(
           create: (context) => GoalProvider(),
@@ -506,9 +512,12 @@ class MyApp extends StatelessWidget {
       // Clamp the OS text-scale factor app-wide so large accessibility
       // font settings still enlarge text without overflowing fixed-height
       // rows, cards and chips.
-      builder: (context, child) => ClampedTextScale(
-        child: AppLockGate(child: child ?? const SizedBox.shrink()),
-      ),
+      builder: (context, child) {
+        DevApiServer.start(context); // no-op outside debug builds
+        return ClampedTextScale(
+          child: AppLockGate(child: child ?? const SizedBox.shrink()),
+        );
+      },
       // Only routes that need arguments live here; the table below covers
       // the rest (Flutter checks `routes` first, so a name must not be in
       // both or its arguments are silently dropped).

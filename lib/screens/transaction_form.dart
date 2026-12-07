@@ -89,6 +89,8 @@ class TransactionFormState extends State<TransactionForm> {
   _LoanKind? _loanKind;
   String? _linkedDebtId;
   final TextEditingController _loanPersonController = TextEditingController();
+  DateTime? _loanDueDate;
+  final _debtSummaryKey = GlobalKey();
 
   bool get _hasOperator => _amountExpression.contains(RegExp(r'[+\-×÷]'));
 
@@ -886,10 +888,12 @@ class TransactionFormState extends State<TransactionForm> {
     bool isRepaymentMode = _linkedDebtId != null;
     bool sheetIsExpense = _isExpense;
     String? personError;
+    DateTime? pendingDueDate = _loanDueDate;
 
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Theme.of(context).colorScheme.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
@@ -1058,7 +1062,10 @@ class TransactionFormState extends State<TransactionForm> {
                         },
                         icon: Icons.assignment_turned_in_rounded,
                         title: 'Repay existing debt',
-                        subtitle: 'I am paying back money I owe',
+                        subtitle: debtProvider.debts.any((d) =>
+                                d.getRemainingAmount() > 0.005 && d.isLiability)
+                            ? 'I am paying back money I owe'
+                            : 'Nothing to repay yet',
                       ),
                       option(
                         active: debtProvider.debts.any((d) =>
@@ -1083,7 +1090,11 @@ class TransactionFormState extends State<TransactionForm> {
                         },
                         icon: Icons.assignment_return_rounded,
                         title: 'Collect a repayment',
-                        subtitle: 'Someone is paying me back',
+                        subtitle: debtProvider.debts.any((d) =>
+                                d.getRemainingAmount() > 0.005 &&
+                                !d.isLiability)
+                            ? 'Someone is paying me back'
+                            : 'Nobody owes you yet',
                       ),
                       if (pendingKind != null) ...[
                         const SizedBox(height: 16),
@@ -1118,6 +1129,36 @@ class TransactionFormState extends State<TransactionForm> {
                               borderSide: BorderSide.none,
                             ),
                           ),
+                        ),
+                        ListTile(
+                          contentPadding:
+                              const EdgeInsets.symmetric(horizontal: 12),
+                          leading: const Icon(Icons.event_outlined),
+                          title: Text(
+                              pendingDueDate == null
+                                  ? 'Due date (optional)'
+                                  : 'Due ${DateFormat('MMM d, yyyy').format(pendingDueDate!)}',
+                              style: AppTextStyles.bodyMedium),
+                          trailing: pendingDueDate == null
+                              ? null
+                              : IconButton(
+                                  tooltip: 'Clear due date',
+                                  icon: const Icon(Icons.close, size: 20),
+                                  onPressed: () => setSheetState(
+                                      () => pendingDueDate = null),
+                                ),
+                          onTap: () async {
+                            final picked = await showDatePicker(
+                              context: ctx,
+                              initialDate: pendingDueDate ??
+                                  DateTime.now().add(const Duration(days: 30)),
+                              firstDate: DateTime(2000),
+                              lastDate: DateTime(2101),
+                            );
+                            if (picked != null && ctx.mounted) {
+                              setSheetState(() => pendingDueDate = picked);
+                            }
+                          },
                         ),
                       ],
                       if (isRepaymentMode && activeDebts.isNotEmpty) ...[
@@ -1222,6 +1263,8 @@ class TransactionFormState extends State<TransactionForm> {
                             HapticFeedback.selectionClick();
                             setState(() {
                               _loanKind = pendingKind;
+                              _loanDueDate =
+                                  pendingKind == null ? null : pendingDueDate;
                               _linkedDebtId = pendingLinkedDebtId;
                               _isExpense = sheetIsExpense;
                               if (_loanKind != null || _linkedDebtId != null) {
@@ -1247,6 +1290,16 @@ class TransactionFormState extends State<TransactionForm> {
                               _fetchAndMapCategories(categories);
                             });
                             Navigator.pop(ctx);
+                            // The keypad covers the bottom of the form, so
+                            // bring the loan summary into view.
+                            WidgetsBinding.instance.addPostFrameCallback((_) {
+                              final summary = _debtSummaryKey.currentContext;
+                              if (summary != null) {
+                                Scrollable.ensureVisible(summary,
+                                    duration:
+                                        const Duration(milliseconds: 250));
+                              }
+                            });
                           },
                           style: ElevatedButton.styleFrom(
                             backgroundColor: colorScheme.primary,
@@ -1454,6 +1507,7 @@ class TransactionFormState extends State<TransactionForm> {
               amount: roundedAmount,
               debtorName: loanPerson,
               isLiability: _loanKind == _LoanKind.borrowed,
+              dueDate: _loanDueDate,
             ));
       } else if (_linkedDebtId != null) {
         savedDebtId =
@@ -1847,6 +1901,7 @@ class TransactionFormState extends State<TransactionForm> {
     final symbol = context.watch<SettingsProvider>().currencySymbol;
     final person = _loanPersonController.text.trim();
     final remaining = debt?.getRemainingAmount();
+    final payoff = debt?.maxPayment;
     final title = debt != null
         ? '${_isExpense ? 'Repay' : 'Collect from'} ${debt.debtorName}'
         : _loanKind == _LoanKind.lent
@@ -1854,8 +1909,10 @@ class TransactionFormState extends State<TransactionForm> {
             : 'Borrowing from ${person.isEmpty ? 'someone' : person}';
     final detail = remaining == null
         ? 'Creates a linked debt in Debt Tracker.'
+            '${_loanDueDate == null ? '' : ' Due ${DateFormat('MMM d, yyyy').format(_loanDueDate!)}.'}'
         : 'Remaining: ${UtilityFunction.addCommaWithSign(remaining, currencySymbol: symbol)}';
     return Container(
+      key: _debtSummaryKey,
       margin: const EdgeInsets.only(top: 8),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
@@ -1876,7 +1933,7 @@ class TransactionFormState extends State<TransactionForm> {
         if (remaining != null)
           TextButton(
             onPressed: () => setState(() {
-              _amountExpression = _formatAmountForDisplay(remaining);
+              _amountExpression = _formatAmountForDisplay(payoff!);
             }),
             child: const Text('Use full remaining amount'),
           ),

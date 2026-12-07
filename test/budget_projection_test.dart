@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:coin_manager/models/transaction.dart';
+import 'package:coin_manager/utilities/budget_period.dart';
 import 'package:coin_manager/utilities/budget_projection.dart';
 
 /// Helper to build an expense transaction with only the fields the projection
@@ -168,5 +169,15 @@ void main() {
       );
       expect(result.projected, 0);
     });
+  });
+
+  test('pace labels: Home and the assistant read the same thresholds', () {
+    // 36% used on day 7 of 31 is ~17 points ahead: "Spending fast", which
+    // the assistant used to call "slightly ahead of pace".
+    expect(BudgetPeriod.pace(36.4, 17), BudgetPace.fast);
+    expect(BudgetPeriod.pace(30, 8), BudgetPace.watch);
+    expect(BudgetPeriod.pace(85, 0), BudgetPace.watch);
+    expect(BudgetPeriod.pace(20, 2), BudgetPace.onTrack);
+    expect(BudgetPeriod.pace(100, 0), BudgetPace.over);
   });
 }

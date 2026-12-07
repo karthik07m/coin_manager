@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import '../db/monthly_budget_db_helper.dart';
 import '../db/transaction_db_helper.dart';
 import '../models/ai_intent.dart';
+import '../models/ai_message.dart';
 import '../models/category.dart';
 import '../models/transaction.dart';
 import '../utilities/budget_period.dart';
@@ -58,7 +59,7 @@ class AiSummaryService {
     final now = DateTime.now();
     final todayEnd = DateTime(now.year, now.month, now.day, 23, 59, 59);
     final transactions = rawTransactions
-        .where((t) => !t.isTransfer && !t.date.isAfter(todayEnd))
+        .where((t) => !t.excludedFromTotals && !t.date.isAfter(todayEnd))
         .toList();
 
     switch (request.metric) {
@@ -148,6 +149,14 @@ class AiSummaryService {
     }
   }
 
+  /// The first [shown] rows, then the rest behind
+  /// [AiAssistantMessage.moreSeparator] for the chat to unfold on tap.
+  static List<String> _folded(List<String> rows, int shown) => [
+        ...rows.take(shown),
+        if (rows.length > shown)
+          '${AiAssistantMessage.moreSeparator}${rows.skip(shown).join('\n')}',
+      ];
+
   /// "• Tue 3 Sep · Coffee · Food · -₹150" — one line per transaction.
   String _line(Transaction t, List<Category> categories, String symbol,
       String code) {
@@ -208,8 +217,8 @@ class AiSummaryService {
       '**${sorted.length} transaction${sorted.length == 1 ? '' : 's'} '
           '${_periodText(request)}** · spent ${_money(spent, symbol, code)}',
       '',
-      for (final t in sorted.take(8)) _line(t, categories, symbol, code),
-      if (sorted.length > 8) '…and ${sorted.length - 8} more.',
+      ..._folded(
+          [for (final t in sorted) _line(t, categories, symbol, code)], 8),
     ];
     return lines.join('\n');
   }
@@ -243,7 +252,7 @@ class AiSummaryService {
       return '🔍 No transactions matching "$term".';
     }
     final total = matches
-        .where((t) => t.isExpense && !t.isTransfer)
+        .where((t) => t.isExpense && !t.excludedFromTotals)
         .fold(0.0, (sum, t) => sum + _amt(t));
     final last = matches.first;
     final ago = now.difference(last.date).inDays;
@@ -257,8 +266,8 @@ class AiSummaryService {
           '"$term"** · last one $when'
           '${total > 0 ? ' · ${_money(total, symbol, code)} total' : ''}',
       '',
-      for (final t in matches.take(6)) _line(t, categories, symbol, code),
-      if (matches.length > 6) '…and ${matches.length - 6} more.',
+      ..._folded(
+          [for (final t in matches) _line(t, categories, symbol, code)], 6),
     ];
     return lines.join('\n');
   }
@@ -269,7 +278,7 @@ class AiSummaryService {
   /// delivers 2–3 tailored, actionable tips grounded in the user's numbers.
 
   /// This month against last, read the way a person would: same number of
-  /// days in each, fixed bills set aside, and every big move explained.
+  /// days in each, essentials set aside, and every big move explained.
   Future<String> _monthComparison(
     AiSummaryRequest request,
     List<Category> categories,
@@ -277,8 +286,11 @@ class AiSummaryService {
     String currencyCode,
   ) async {
     String m(double v) => _money(v, currencySymbol, currencyCode);
-    String pct(double a, double b) =>
-        b <= 0 ? '' : ' (${(((a - b) / b) * 100).abs().round()}%)';
+    // Past +200% a percentage only says last month was near zero: one rent
+    // payment read as "up 3258%".
+    String pct(double a, double b) => b <= 0 || (a - b) / b > 2
+        ? ''
+        : ' (${(((a - b) / b) * 100).abs().round()}%)';
 
     final anchor = request.endDate;
     final now = DateTime.now();
@@ -299,7 +311,7 @@ class AiSummaryService {
       final end = DateTime(start.year, start.month, days, 23, 59, 59);
       final rows = await _dbHelper.getTransactionsByType(
           startDate: start, endDate: end);
-      return rows.where((t) => t.isExpense && !t.isTransfer).toList();
+      return rows.where((t) => t.isExpense && !t.excludedFromTotals).toList();
     }
 
     final cur = await load(thisStart, window);
@@ -332,24 +344,38 @@ class AiSummaryService {
 
     lines.add('Day-to-day spending: ${m(curDaily)} vs ${m(prevDaily)} — '
         '${trend(curDaily, prevDaily)}');
-    lines.add('Fixed bills: ${m(curFixed)} vs ${m(prevFixed)} — '
+    // "Essentials", as the habits review calls them: food and groceries
+    // count here too, and a biryani is not a "fixed bill".
+    lines.add('Essentials: ${m(curFixed)} vs ${m(prevFixed)} — '
         '${trend(curFixed, prevFixed)}');
 
-    // Explain the day-to-day delta by category, then by cause.
-    final curBy = <int, List<Transaction>>{};
-    final prevBy = <int, List<Transaction>>{};
-    for (final t in cur.where((t) => !fixed(t))) {
-      curBy.putIfAbsent(t.categoryId, () => []).add(t);
+    // Explain the delta by category, then by cause. Essentials are listed
+    // too: a rent payment that only landed this month is the biggest change
+    // of all, and leaving it out left "essentials up $2,259" unexplained.
+    Map<int, List<Transaction>> byCategory(Iterable<Transaction> xs) {
+      final out = <int, List<Transaction>>{};
+      for (final t in xs) {
+        out.putIfAbsent(t.categoryId, () => []).add(t);
+      }
+      return out;
     }
-    for (final t in prev.where((t) => !fixed(t))) {
-      prevBy.putIfAbsent(t.categoryId, () => []).add(t);
+
+    List<MapEntry<int, double>> moversOf(
+        Map<int, List<Transaction>> c, Map<int, List<Transaction>> p) {
+      final out = <MapEntry<int, double>>[];
+      for (final id in {...c.keys, ...p.keys}) {
+        final d = sum(c[id] ?? const []) - sum(p[id] ?? const []);
+        if (d.abs() >= 1) out.add(MapEntry(id, d));
+      }
+      return out..sort((a, b) => b.value.abs().compareTo(a.value.abs()));
     }
-    final movers = <MapEntry<int, double>>[];
-    for (final id in {...curBy.keys, ...prevBy.keys}) {
-      final d = sum(curBy[id] ?? const []) - sum(prevBy[id] ?? const []);
-      if (d.abs() >= 1) movers.add(MapEntry(id, d));
-    }
-    movers.sort((a, b) => b.value.abs().compareTo(a.value.abs()));
+
+    final curBy = byCategory(cur);
+    final prevBy = byCategory(prev);
+    final movers = moversOf(curBy, prevBy);
+    // The day-to-day verdict names a day-to-day driver.
+    final dailyMovers = moversOf(byCategory(cur.where((t) => !fixed(t))),
+        byCategory(prev.where((t) => !fixed(t))));
 
     if (movers.isNotEmpty) {
       lines.add('');
@@ -385,8 +411,8 @@ class AiSummaryService {
     if ((curDaily - prevDaily).abs() < 1) {
       lines.add('Day-to-day spending is flat against $prevName.');
     } else {
-      final top = movers.isNotEmpty
-          ? _categoryName(categories, movers.first.key)
+      final top = dailyMovers.isNotEmpty
+          ? _categoryName(categories, dailyMovers.first.key)
           : null;
       final change = prevDaily > 0
           ? ' ${(((curDaily - prevDaily) / prevDaily) * 100).abs().round()}%'
@@ -437,7 +463,7 @@ class AiSummaryService {
             .where((t) => t.isExpense && !t.date.isBefore(monthStart))
             .toList(),
         previousMonthExpenses:
-            previousRaw.where((t) => !t.isTransfer).toList(),
+            previousRaw.where((t) => !t.excludedFromTotals).toList(),
         categoryNames: {
           for (final c in categories)
             if (c.id != null) c.id!: c.name,
@@ -491,7 +517,6 @@ class AiSummaryService {
     final dayCount = end.difference(start).inDays + 1;
     final days = dayCount < 1 ? 1 : dayCount;
 
-    final perDay = total / days;
     final avgTransaction = total / expenses.length;
 
     // ── Needs vs Wants classification ──
@@ -516,6 +541,10 @@ class AiSummaryService {
         .where((t) => !_isEssential(_categoryName(categories, t.categoryId), t))
         .toList();
 
+    // Day-to-day only, for the same reason: rent paid on the 7th turned a
+    // $40-a-day week into "$372 a day".
+    final perDay = wantsTotal / days;
+
     // ── Heaviest weekday by amount (discretionary only) ──
     final byWeekday = <int, double>{};
     for (final t in discretionary) {
@@ -537,6 +566,16 @@ class AiSummaryService {
         weekdayTxns++;
       }
     }
+    // Calendar days of each kind in the period. One weekend is an anecdote,
+    // not a pattern ("weekends run 171% higher" came from a single Sunday),
+    // so the comparison waits until two weekends are in.
+    final weekendDays = [
+      for (var i = 0; i < days; i++)
+        DateTime(start.year, start.month, start.day + i).weekday,
+    ].where((d) => d >= 6).length;
+    final weekdayDays = days - weekendDays;
+    final compareWeekends =
+        weekendDays >= 4 && weekendTxns > 0 && weekdayTxns > 0;
 
     // ── Most-reached-for category (by count) ──
     final countByCategory = <int, int>{};
@@ -574,7 +613,9 @@ class AiSummaryService {
       '',
       '**Overview**',
       '• Spent ${m(total)} across ${expenses.length} transactions',
-      '• ${m(perDay)} a day, ${m(avgTransaction)} per transaction',
+      if (discretionary.isNotEmpty)
+        '• Day-to-day: ${m(perDay)} a day, '
+            '${m(wantsTotal / discretionary.length)} per purchase',
     ];
 
     if (income > 0) {
@@ -605,15 +646,9 @@ class AiSummaryService {
             '${_weekdayName(heaviestDay.key)}, ${m(heaviestDay.value)}',
     ]);
 
-    if (weekendTxns > 0 && weekdayTxns > 0) {
-      final weekdayDays = days > 7
-          ? (days * 5 / 7).round()
-          : byWeekday.keys.where((d) => d < 6).length;
-      final weekendDays = days > 7
-          ? (days * 2 / 7).round()
-          : byWeekday.keys.where((d) => d >= 6).length;
-      final weekdayAvg = weekdayDays > 0 ? weekdaySpend / weekdayDays : 0.0;
-      final weekendAvg = weekendDays > 0 ? weekendSpend / weekendDays : 0.0;
+    if (compareWeekends) {
+      final weekdayAvg = weekdaySpend / weekdayDays;
+      final weekendAvg = weekendSpend / weekendDays;
       if (weekendAvg > weekdayAvg * 1.2) {
         final pctMore = ((weekendAvg / weekdayAvg - 1) * 100).round();
         lines.add('• Weekends run $pctMore% higher per day '
@@ -639,22 +674,14 @@ class AiSummaryService {
     // to budget-grounded advice, they made the grounded lines look like
     // filler too. What is left is only what this ledger actually shows.
     // Tip 3: Weekend spending
-    if (weekendTxns > 0 && weekdayTxns > 0) {
-      final weekdayDayCount = days > 7
-          ? (days * 5 / 7).round()
-          : byWeekday.keys.where((d) => d < 6).length;
-      final weekendDayCount = days > 7
-          ? (days * 2 / 7).round()
-          : byWeekday.keys.where((d) => d >= 6).length;
-      if (weekendDayCount > 0 && weekdayDayCount > 0) {
-        final weekendAvgD = weekendSpend / weekendDayCount;
-        final weekdayAvgD = weekdaySpend / weekdayDayCount;
-        if (weekendAvgD > weekdayAvgD * 1.5) {
-          tips.add('Weekend spending is significantly higher. Try setting '
-              'a weekend budget of ${m(weekdayAvgD * 1.2)} per day — this '
-              'alone could save you ${m((weekendAvgD - weekdayAvgD * 1.2) * weekendDayCount)} '
-              'over this period.');
-        }
+    if (compareWeekends) {
+      final weekendAvgD = weekendSpend / weekendDays;
+      final weekdayAvgD = weekdaySpend / weekdayDays;
+      if (weekendAvgD > weekdayAvgD * 1.5) {
+        tips.add('Weekend spending is significantly higher. Try setting '
+            'a weekend budget of ${m(weekdayAvgD * 1.2)} per day — this '
+            'alone could save you ${m((weekendAvgD - weekdayAvgD * 1.2) * weekendDays)} '
+            'over this period.');
       }
     }
 
@@ -860,17 +887,13 @@ class AiSummaryService {
     final lines = <String>[
       '📅 Still to come this month: ${headline.join(' and ')}:',
     ];
-    for (final transaction in sorted.take(4)) {
-      lines.add(
+    lines.addAll(_folded([
+      for (final transaction in sorted)
         '• ${transaction.title} — '
-        '${transaction.isExpense ? '-' : '+'}'
-        '${_money(_amt(transaction), currencySymbol, currencyCode)} '
-        'on ${UtilityFunction.formatDate(transaction.date)}',
-      );
-    }
-    if (sorted.length > 4) {
-      lines.add('…and ${sorted.length - 4} more.');
-    }
+            '${transaction.isExpense ? '-' : '+'}'
+            '${_money(_amt(transaction), currencySymbol, currencyCode)} '
+            'on ${UtilityFunction.formatDate(transaction.date)}',
+    ], 4));
     return lines.join('\n');
   }
 

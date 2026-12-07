@@ -397,7 +397,7 @@ class _DebtDetailScreenState extends State<DebtDetailScreen> {
                       itemCount: recent.length,
                       itemBuilder: (c, i) {
                         final t = recent[i];
-                        final tooBig = t.amount > remaining + 0.005;
+                        final tooBig = t.amount > debt.maxPayment + 0.005;
                         return ListTile(
                           enabled: !tooBig,
                           leading: CircleAvatar(
@@ -471,9 +471,12 @@ class _DebtDetailScreenState extends State<DebtDetailScreen> {
         fallback: accountProvider.defaultAccount?.id);
     int selectedCategoryId = categoryProvider.miscCategoryId(debt.isLiability);
 
+    String? amountError;
+
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (context) => StatefulBuilder(
         builder: (context, setModalState) => Container(
@@ -519,6 +522,16 @@ class _DebtDetailScreenState extends State<DebtDetailScreen> {
                       CalculatorTextFormField(
                         controller: amountController,
                       ),
+                      if (amountError != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Semantics(
+                            liveRegion: true,
+                            child: Text(amountError!,
+                                style: AppTextStyles.bodySmall
+                                    .copyWith(color: AppColors.negative)),
+                          ),
+                        ),
                       const SizedBox(height: 24),
 
                       Text(
@@ -640,8 +653,8 @@ class _DebtDetailScreenState extends State<DebtDetailScreen> {
                           ),
                           subtitle: Text(
                             debt.isLiability
-                                ? 'Records an expense to ${debt.debtorName}'
-                                : 'Records income from ${debt.debtorName}',
+                                ? 'Paid to ${debt.debtorName}; not counted as spending'
+                                : 'Received from ${debt.debtorName}; not counted as income',
                             style: AppTextStyles.caption.copyWith(
                               color: context.textSecondary,
                               fontSize: 11,
@@ -816,44 +829,20 @@ class _DebtDetailScreenState extends State<DebtDetailScreen> {
                               onPressed: () async {
                                 final amountText =
                                     amountController.text.replaceAll(',', '');
-                                if (amountText.isEmpty) {
-                                  ScaffoldMessenger.of(this.context)
-                                      .showSnackBar(
-                                    SnackBar(
-                                      content: Text('Please enter an amount'),
-                                      backgroundColor: AppColors.negative,
-                                    ),
-                                  );
-                                  return;
-                                }
-
                                 final amount = double.tryParse(amountText);
-                                if (amount == null || amount <= 0) {
-                                  ScaffoldMessenger.of(this.context)
-                                      .showSnackBar(
-                                    SnackBar(
-                                      content:
-                                          Text('Please enter a valid amount'),
-                                      backgroundColor: AppColors.negative,
-                                    ),
-                                  );
-                                  return;
-                                }
-
-                                final remaining = debt.getRemainingAmount();
                                 final currencySymbol =
                                     Provider.of<SettingsProvider>(context,
                                             listen: false)
                                         .currencySymbol;
-                                if (amount > remaining) {
-                                  if (!mounted) return;
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                          'Amount cannot exceed remaining balance of ${UtilityFunction.addCommaWithSign(remaining, currencySymbol: currencySymbol)}'),
-                                      backgroundColor: AppColors.negative,
-                                    ),
-                                  );
+                                String? error;
+                                if (amount == null || amount <= 0) {
+                                  error = 'Enter an amount';
+                                } else if (amount > debt.maxPayment + 0.005) {
+                                  error =
+                                      'The most you can record is ${UtilityFunction.addCommaWithSign(debt.maxPayment, currencySymbol: currencySymbol)}';
+                                }
+                                if (error != null || amount == null) {
+                                  setModalState(() => amountError = error);
                                   return;
                                 }
 
@@ -1147,7 +1136,8 @@ class _DebtDetailScreenState extends State<DebtDetailScreen> {
       // Mirror the final payment into transactions before settling, so the
       // payment record can link back to it.
       String? settlementTransactionId;
-      final remaining = debt.getRemainingAmount();
+      // Same figure markAsPaid records, month's interest included.
+      final remaining = debt.maxPayment;
       if (addAsTransaction && remaining > 0) {
         settlementTransactionId = await _createSettlementTransaction(
           debt,
@@ -1765,6 +1755,14 @@ class _DebtDetailScreenState extends State<DebtDetailScreen> {
                             '${debt.interestRate}%',
                             Icons.percent,
                           ),
+                        if (debt.accruesInterest)
+                          _buildDetailRow(
+                            'Interest paid',
+                            UtilityFunction.addCommaWithSign(
+                                debt.interestAccrued,
+                                currencySymbol: currencySymbol),
+                            Icons.trending_up_rounded,
+                          ),
                         if (debt.isRecurring) ...[
                           const Divider(height: 24),
                           Row(
@@ -2077,44 +2075,56 @@ class _DebtDetailScreenState extends State<DebtDetailScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 12),
-                Container(
-                  height: 48,
-                  width: 48,
-                  decoration: BoxDecoration(
-                    color: context.appAccent.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: IconButton(
-                    onPressed: () => _showLinkTransactionSheet(debt),
-                    icon: const Icon(Icons.link_rounded),
-                    color: context.appAccent,
-                    iconSize: 22,
-                    padding: EdgeInsets.zero,
+                const SizedBox(width: 8),
+                _buildBarAction(
+                    icon: Icons.link_rounded,
+                    label: 'Link',
                     tooltip: 'Link existing transaction',
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Container(
-                  height: 48,
-                  width: 48,
-                  decoration: BoxDecoration(
-                    color: AppColors.positive.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: IconButton(
-                    onPressed: _markAsPaid,
-                    icon: const Icon(Icons.check_circle_outline_rounded),
-                    color: AppColors.positive,
-                    iconSize: 24,
-                    padding: EdgeInsets.zero,
+                    color: context.appAccent,
+                    onTap: () => _showLinkTransactionSheet(debt)),
+                const SizedBox(width: 8),
+                _buildBarAction(
+                    icon: Icons.check_circle_outline_rounded,
+                    label: 'Settle',
                     tooltip: 'Mark as Paid',
-                  ),
-                ),
+                    color: AppColors.positive,
+                    onTap: _markAsPaid),
               ],
             ),
           );
         },
+      ),
+    );
+  }
+
+  Widget _buildBarAction({
+    required IconData icon,
+    required String label,
+    required String tooltip,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: color.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(12),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 56, minHeight: 48),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, color: color, size: 20),
+                Text(label,
+                    style: AppTextStyles.caption.copyWith(color: color)),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

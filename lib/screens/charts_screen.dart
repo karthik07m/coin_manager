@@ -309,7 +309,7 @@ class _ChartsScreenState extends State<ChartsScreen> {
                 !transaction.date.isBefore(monthEnd)) {
               continue;
             }
-            if (transaction.isTransfer) continue;
+            if (transaction.excludedFromTotals) continue;
             final amt = transactionProvider.baseAmount(transaction);
             if (transaction.isExpense) {
               totalExpenses += amt;
@@ -653,7 +653,7 @@ class _ChartsScreenState extends State<ChartsScreen> {
     final txProvider = context.read<TransactionProvider>();
     final Map<int, double> spendByAccount = {};
     for (final t in transactions) {
-      if (t.isExpense && !t.isTransfer) {
+      if (t.isExpense && !t.excludedFromTotals) {
         spendByAccount[t.accountId] =
             (spendByAccount[t.accountId] ?? 0.0) + txProvider.baseAmount(t);
       }
@@ -864,7 +864,8 @@ class _ChartsScreenState extends State<ChartsScreen> {
     final provider = context.read<TransactionProvider>();
     return transactions
         .where((transaction) =>
-            transaction.isExpense == isExpense && !transaction.isTransfer)
+            transaction.isExpense == isExpense &&
+            !transaction.excludedFromTotals)
         .fold(0.0, (sum, transaction) => sum + provider.baseAmount(transaction));
   }
 
@@ -877,7 +878,7 @@ class _ChartsScreenState extends State<ChartsScreen> {
     final provider = context.read<TransactionProvider>();
     final totals = <int, double>{};
     for (final transaction in transactions) {
-      if (!transaction.isExpense || transaction.isTransfer) continue;
+      if (!transaction.isExpense || transaction.excludedFromTotals) continue;
       totals[transaction.categoryId] =
           (totals[transaction.categoryId] ?? 0) + provider.baseAmount(transaction);
     }

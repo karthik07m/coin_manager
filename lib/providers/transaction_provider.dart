@@ -80,6 +80,19 @@ class TransactionProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Re-reads which loaded rows are loans after the Debt Tracker links or
+  /// unlinks one, then refreshes every total built from them.
+  Future<void> refreshLoanFlags() async {
+    await _dbHelper.markLoans(_transactions);
+    final compared = _cachedPreviousMonth;
+    if (compared != null) {
+      _cachedPreviousMonth = null;
+      await loadPreviousMonthExpenses(
+          DateTime(compared.year, compared.month + 1));
+    }
+    await reapplyRates();
+  }
+
   // Previous month comparison
   double _previousMonthExpenses = 0.0;
   DateTime? _cachedPreviousMonth;
@@ -264,6 +277,7 @@ class TransactionProvider extends ChangeNotifier {
 
     int index = _transactions.indexWhere((t) => t.id == transaction.id);
     if (index != -1) {
+      transaction.isLoan = existingTransaction?.isLoan ?? false;
       _transactions[index] = transaction;
     }
 
@@ -440,7 +454,7 @@ class TransactionProvider extends ChangeNotifier {
     totalExpenses = _transactions
         .where((transaction) =>
             transaction.isExpense &&
-            !transaction.isTransfer &&
+            !transaction.excludedFromTotals &&
             transaction.date
                 .isAfter(startDate.subtract(const Duration(days: 1))) &&
             transaction.date.isBefore(endDate.add(const Duration(days: 1))))
@@ -449,7 +463,7 @@ class TransactionProvider extends ChangeNotifier {
     totalIncome = _transactions
         .where((transaction) =>
             !transaction.isExpense &&
-            !transaction.isTransfer &&
+            !transaction.excludedFromTotals &&
             transaction.date
                 .isAfter(startDate.subtract(const Duration(days: 1))) &&
             transaction.date.isBefore(endDate.add(const Duration(days: 1))))
@@ -464,7 +478,7 @@ class TransactionProvider extends ChangeNotifier {
 
     // Calculate the total amount per category
     for (var transaction in _transactions) {
-      if (transaction.isExpense && !transaction.isTransfer) {
+      if (transaction.isExpense && !transaction.excludedFromTotals) {
         final amt = baseAmount(transaction);
         if (categoryTotals.containsKey(transaction.categoryId)) {
           categoryTotals[transaction.categoryId] =
@@ -565,7 +579,7 @@ class TransactionProvider extends ChangeNotifier {
         .where((transaction) =>
             transaction.categoryId == categoryId &&
             transaction.isExpense &&
-            !transaction.isTransfer &&
+            !transaction.excludedFromTotals &&
             transaction.date
                 .isAfter(startDate.subtract(const Duration(days: 1))) &&
             transaction.date.isBefore(endDate.add(const Duration(days: 1))))
@@ -579,7 +593,7 @@ class TransactionProvider extends ChangeNotifier {
         .where((transaction) =>
             transaction.categoryId == categoryId &&
             transaction.isExpense &&
-            !transaction.isTransfer &&
+            !transaction.excludedFromTotals &&
             transaction.date
                 .isAfter(startDate.subtract(const Duration(days: 1))) &&
             transaction.date.isBefore(endDate.add(const Duration(days: 1))))
@@ -725,7 +739,7 @@ class TransactionProvider extends ChangeNotifier {
     );
 
     _previousMonthExpenses = transactions
-        .where((t) => t.isExpense && !t.isTransfer)
+        .where((t) => t.isExpense && !t.excludedFromTotals)
         .fold(0.0, (sum, t) => sum + baseAmount(t));
 
     _cachedPreviousMonth = prevMonth;
@@ -774,7 +788,7 @@ class TransactionProvider extends ChangeNotifier {
     return _transactions
         .where((t) =>
             t.isExpense &&
-            !t.isTransfer &&
+            !t.excludedFromTotals &&
             t.date.year == day.year &&
             t.date.month == day.month &&
             t.date.day == day.day)
@@ -793,7 +807,7 @@ class TransactionProvider extends ChangeNotifier {
     );
     final totals = List<double>.filled(12, 0.0);
     for (final t in txns) {
-      if (t.isTransfer) continue;
+      if (t.excludedFromTotals) continue;
       totals[period.indexOf(t.date)] += baseAmount(t);
     }
     return totals;
@@ -804,7 +818,7 @@ class TransactionProvider extends ChangeNotifier {
     return _transactions
         .where((t) =>
             !t.isExpense &&
-            !t.isTransfer &&
+            !t.excludedFromTotals &&
             t.date.year == day.year &&
             t.date.month == day.month &&
             t.date.day == day.day)

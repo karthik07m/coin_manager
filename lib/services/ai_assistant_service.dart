@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -77,6 +78,8 @@ class AiAssistantService {
     }
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
+      // The body names the real cause (e.g. "Claude request failed: 401").
+      debugPrint('finance-ai ${response.statusCode}: ${response.body}');
       throw AiAssistantException(
         'AI request failed (${response.statusCode}). Try again later.',
       );
