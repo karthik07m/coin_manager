@@ -1,5 +1,6 @@
 import 'package:coin_manager/db/transaction_db_helper.dart';
 import 'package:coin_manager/models/ai_intent.dart';
+import 'package:coin_manager/models/ai_message.dart';
 import 'package:coin_manager/models/category.dart';
 import 'package:coin_manager/models/transaction.dart' as model;
 import 'package:coin_manager/services/ai_summary_service.dart';
@@ -135,8 +136,8 @@ void main() {
     );
 
     expect(text, startsWith('August vs July'));
-    // Rent is compared as a fixed bill, not folded into behaviour.
-    expect(text, contains('Fixed bills: \$2,000.00 vs \$2,000.00'));
+    // Rent is compared as an essential, not folded into behaviour.
+    expect(text, contains('Essentials: \$2,000.00 vs \$2,000.00'));
     expect(text, contains('Day-to-day spending: \$200.00 vs \$100.00'));
     // The +\$100 on dining is attributed to the single \$160 dinner.
     expect(text, contains('Dining Out +\$100.00 — mostly one \$160.00 purchase'));
@@ -176,4 +177,75 @@ void main() {
     expect(answer, contains('House Loan'));
   });
 
+  test('a long list folds its extra rows so the chat can show them', () async {
+    for (var day = 1; day <= 10; day++) {
+      await add(10.0 + day, 3, DateTime(2026, 8, day));
+    }
+
+    final answer = await service.buildSummary(
+      request: AiSummaryRequest(
+        metric: AiSummaryMetric.recentTransactions,
+        startDate: DateTime(2026, 8, 1),
+        endDate: DateTime(2026, 8, 31),
+      ),
+      categories: categories,
+      currencySymbol: r'$',
+      currencyCode: 'USD',
+    );
+    final message = AiAssistantMessage.assistant(answer);
+
+    expect(message.text, isNot(contains('more.')));
+    expect('•'.allMatches(message.text).length, 8);
+    expect(message.more!.split('\n'), hasLength(2));
+  });
+
+  test('a rent payment new this month is named, not a 3000% jump', () async {
+    await add(2000, 2, DateTime(2026, 8, 1)); // House Rent, essential
+    await add(60, 1, DateTime(2026, 7, 2)); // House Loan, essential
+    await add(40, 3, DateTime(2026, 8, 3));
+    await add(30, 3, DateTime(2026, 7, 3));
+
+    final text = await service.buildSummary(
+      request: AiSummaryRequest(
+        metric: AiSummaryMetric.monthComparison,
+        startDate: DateTime(2026, 8, 1),
+        endDate: DateTime(2026, 8, 31),
+      ),
+      categories: categories,
+      currencySymbol: r'$',
+      currencyCode: 'USD',
+    );
+
+    // No "(3233%)" after it: the line ends at the dollar change.
+    expect(text, contains('Essentials: \$2,000.00 vs \$60.00 — up \$1,940.00\n'));
+    expect(text, contains(r'House Rent +$2,000.00 — new this month'));
+    expect(text, contains('driven mostly by Dining Out'));
+  });
+
+  test('habits per-day figure leaves rent out', () async {
+    await add(2000, 2, DateTime(2026, 8, 1));
+    await add(100, 3, DateTime(2026, 8, 2));
+
+    // Aug 1–20: 20 days, $100 of day-to-day spending.
+    expect(await summary(), contains(r'Day-to-day: $5.00 a day'));
+  });
+
+  test('one weekend is not a weekend pattern', () async {
+    // Mon 3 – Sun 9 Aug 2026: a single weekend, all of it spent on Saturday.
+    await add(150, 3, DateTime(2026, 8, 8));
+    await add(10, 3, DateTime(2026, 8, 4));
+
+    final text = await service.buildSummary(
+      request: AiSummaryRequest(
+        metric: AiSummaryMetric.spendingHabits,
+        startDate: DateTime(2026, 8, 3),
+        endDate: DateTime(2026, 8, 9),
+      ),
+      categories: categories,
+      currencySymbol: r'$',
+      currencyCode: 'USD',
+    );
+
+    expect(text.toLowerCase(), isNot(contains('weekend')));
+  });
 }

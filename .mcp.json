@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "coinly": {
+      "command": "python3",
+      "args": ["tool/mcp/coinly_mcp.py"]
+    }
+  }
+}

@@ -166,7 +166,7 @@ class SpendingAdvisor {
   ) {
     final totals = <int, double>{};
     for (final t in expenses) {
-      if (!t.isExpense || t.isTransfer) continue;
+      if (!t.isExpense || t.excludedFromTotals) continue;
       totals[t.categoryId] = (totals[t.categoryId] ?? 0) + amountOf(t);
     }
     return totals;

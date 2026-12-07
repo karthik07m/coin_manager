@@ -144,7 +144,7 @@ class ExportService {
     double totalIncome = 0;
     double totalExpenses = 0;
     for (final t in transactions) {
-      if (t.isTransfer) continue;
+      if (t.excludedFromTotals) continue;
       if (t.isExpense) {
         totalExpenses += t.amount;
       } else {
@@ -214,7 +214,7 @@ class ExportService {
     final monthlyIncome = <String, double>{};
     final monthlyExpense = <String, double>{};
     for (final t in transactions) {
-      if (t.isTransfer) continue;
+      if (t.excludedFromTotals) continue;
       final key = monthFormat.format(t.date);
       if (t.isExpense) {
         monthlyExpense[key] = (monthlyExpense[key] ?? 0) + t.amount;
@@ -262,7 +262,7 @@ class ExportService {
     // --- Spending by category --------------------------------------------
     final categoryTotals = <int, double>{};
     for (final t in transactions) {
-      if (!t.isExpense || t.isTransfer) continue;
+      if (!t.isExpense || t.excludedFromTotals) continue;
       categoryTotals[t.categoryId] = (categoryTotals[t.categoryId] ?? 0) + t.amount;
     }
     final sortedCategories = categoryTotals.entries.toList()
@@ -396,7 +396,7 @@ class ExportService {
       final isIncome = !t.isExpense;
       final signedAmount = t.isExpense ? -t.amount : t.amount;
 
-      if (!t.isTransfer) {
+      if (!t.excludedFromTotals) {
         if (isIncome) {
           totalIncome += t.amount;
         } else {

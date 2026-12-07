@@ -74,6 +74,14 @@ class AiLocalParser {
     'tip for',
     'save money',
     'saving money',
+    // Without these "best way to save more" hit the bare 'save' check and
+    // got a net balance; "how much did I save" still does.
+    'save more',
+    'way to save',
+    'how can i save',
+    'how do i save',
+    'how to save',
+    'help me save',
     'cut back',
     'cut down',
     'reduce my spending',
@@ -669,7 +677,16 @@ class AiLocalParser {
         text.contains('recurring') ||
         text.contains('subscription') ||
         text.contains('bills')) {
-      metric = AiSummaryMetric.upcomingRecurring;
+      // "how much do I pay for subscriptions" is about the user's own
+      // Subscriptions category, not what is still due this month.
+      final named = text.contains('upcoming') || text.contains('recurring')
+          ? null
+          : _matchCategoryByName(text,
+              categories.where((c) => c.id != null && c.isExpense).toList());
+      metric = named == null
+          ? AiSummaryMetric.upcomingRecurring
+          : AiSummaryMetric.categorySpending;
+      categoryId = named?.id;
     } else if ((text.contains('top') ||
             text.contains('biggest') ||
             text.contains('most')) &&
@@ -704,7 +721,11 @@ class AiLocalParser {
         // "how much did I spend at swiggy" used to be answered with the whole
         // Food category — the right number for a question nobody asked. Search
         // the ledger for the word they actually used instead.
-        final hint = _matchCategoryHint(text);
+        // Same for a word that is neither a category nor a known merchant:
+        // "how much did I spend on gas last month" was answered with the
+        // whole month's total.
+        final hint =
+            _matchCategoryHint(text) ?? _spendTarget(text, matched?.token);
         if (hint != null) {
           return AiIntent(
             type: AiIntentType.summaryRequest,
@@ -884,6 +905,26 @@ class AiLocalParser {
       }
     }
     return null;
+  }
+
+  /// The thing a spending question is about: "gas" in "spent on gas last
+  /// month", "walgreens" in "how much at walgreens". Null when the words
+  /// after on/at/for are filler ("for the month", "on everything").
+  String? _spendTarget(String text, String? periodToken) {
+    final stripped = periodToken == null || periodToken.isEmpty
+        ? text
+        : text.replaceAll(periodToken, ' ');
+    final m = RegExp(
+      r'\b(?:on|at|for)\s+(?:the |my |a |an )?([a-z][a-z0-9 &-]*?)\s*\??$',
+    ).firstMatch(stripped.trim());
+    final term = m?.group(1)?.trim();
+    if (term == null || term.isEmpty) return null;
+    const filler = ['everything', 'stuff', 'things', 'it', 'that', 'this',
+      'me', 'total', 'all', 'month', 'week', 'year', 'day', 'today', 'now',
+      'average', 'whole', 'overall'];
+    final words = term.split(' ');
+    if (words.length > 3 || words.any(filler.contains)) return null;
+    return term;
   }
 
   String? _extractTitle(String text, String? accountName) {

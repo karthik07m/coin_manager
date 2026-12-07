@@ -78,6 +78,8 @@ void main() {
         'what are my spending trends this month',
         'analyse my spending',
         'how am i doing this month?',
+        'whats the best way to save more this year',
+        'how can i save?',
       ]) {
         test('"$phrase" resolves to spendingHabits', () {
           final intent = parse(phrase);
@@ -284,6 +286,49 @@ void main() {
     });
   });
 
+
+  group('spending on a word that is not a category', () {
+    test('"spend on gas last month" searches for gas, not the month total',
+        () {
+      final r = parse('how much did I spend on gas last month?')?.summaryRequest;
+      final now = DateTime.now();
+      expect(r?.metric, AiSummaryMetric.searchTransactions);
+      expect(r?.searchTerm, 'gas');
+      expect(r?.startDate, DateTime(now.year, now.month - 1, 1));
+    });
+
+    for (final ask in [
+      'how much did I spend this month?',
+      'how much did I spend for the month?',
+      'how much did I spend on everything?',
+    ]) {
+      test('"$ask" is still the total', () {
+        expect(parse(ask)?.summaryRequest?.metric,
+            AiSummaryMetric.totalSpending);
+      });
+    }
+  });
+
+  group('subscriptions', () {
+    final withSubs = [
+      ...categories,
+      Category(id: 9, name: 'Subscriptions', icon: 's.png', isExpense: true),
+    ];
+    AiSummaryRequest? ask(String m) =>
+        parser.tryParse(message: m, categories: withSubs)?.summaryRequest;
+
+    test('"how much do I pay for subscriptions" is the category', () {
+      final r = ask('how much do I pay for subscriptions?');
+      expect(r?.metric, AiSummaryMetric.categorySpending);
+      expect(r?.categoryId, 9);
+    });
+
+    test('"upcoming bills" is still what is due', () {
+      expect(ask('upcoming bills')?.metric, AiSummaryMetric.upcomingRecurring);
+      expect(ask('upcoming subscriptions')?.metric,
+          AiSummaryMetric.upcomingRecurring);
+    });
+  });
 }
 
 /// Asking for advice in plain language must reach the advisor, not fall
@@ -515,6 +560,12 @@ void _comparisonTriggers() {
   final categories = [
     Category(id: 1, name: 'Food', icon: 'food.png', isExpense: true),
   ];
+
+  test('"how much did I save this year" stays a net balance', () {
+    final intent = parser.tryParse(
+        message: 'how much did I save this year', categories: categories);
+    expect(intent?.summaryRequest?.metric, AiSummaryMetric.netBalance);
+  });
 
   group('comparison phrasings', () {
     for (final ask in const [

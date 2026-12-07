@@ -100,7 +100,7 @@ class _HomePageState extends State<HomePage> {
                 !transaction.date.isBefore(monthEnd)) {
               continue;
             }
-            if (transaction.isTransfer) continue;
+            if (transaction.excludedFromTotals) continue;
             final amt = transactionProvider.baseAmount(transaction);
             if (transaction.isExpense) {
               totalExpenses += amt;

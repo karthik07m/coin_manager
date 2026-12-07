@@ -56,9 +56,9 @@ class DebtTransactionService {
       throw const DebtEntryException(
           'Check the repayment amount and transaction type.');
     }
-    if (transaction.amount > debt.getRemainingAmount() + 0.005) {
-      throw const DebtEntryException(
-          'Repayment cannot exceed the remaining debt balance.');
+    if (transaction.amount > debt.maxPayment + 0.005) {
+      throw DebtEntryException('Repayment cannot exceed the remaining '
+          '${debt.maxPayment.toStringAsFixed(2)}.');
     }
     await transactions.addTransaction(transaction);
     final ok = await debts.recordPayment(

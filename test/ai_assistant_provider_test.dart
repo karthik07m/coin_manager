@@ -296,6 +296,71 @@ void main() {
       expect(hit.amount, 199);
     });
   });
+
+  test('budget answer says what a category budget leaves out', () async {
+    final provider = AiAssistantProvider(
+      assistantService: _FakeAssistantService(AiIntent.unsupported()),
+    );
+    await provider.submitMessage(
+      message: "how's my budget?",
+      aiEnabled: false,
+      functionUrl: '',
+      currencySymbol: r'$',
+      currencyCode: 'USD',
+      categories: categories,
+      accounts: accounts,
+      budgetTotal: 1500,
+      budgetSpent: 545.57,
+      budgetOutside: 2060.27,
+    );
+    expect(provider.messages.last.text,
+        contains(r'$2,060.27 spent outside them'));
+  });
+
+  group('first visit', () {
+    Future<String> reply(AiAssistantProvider p, String message,
+        {String code = 'USD', bool cloud = false}) async {
+      await p.submitMessage(
+        message: message,
+        aiEnabled: cloud,
+        functionUrl: cloud ? 'https://example.supabase.co/functions/v1/x' : '',
+        currencySymbol: r'$',
+        currencyCode: code,
+        categories: categories,
+        accounts: accounts,
+      );
+      return p.messages.last.text;
+    }
+
+    test('help examples are sized for the currency', () async {
+      final usd = await reply(
+          AiAssistantProvider(
+              assistantService: _FakeAssistantService(AiIntent.unsupported())),
+          'what can you do?');
+      expect(usd, contains('"coffee 5"'));
+      expect(usd, isNot(contains('coffee 150')));
+      expect(usd, contains('change that to'));
+
+      final inr = await reply(
+          AiAssistantProvider(
+              assistantService: _FakeAssistantService(AiIntent.unsupported())),
+          'help',
+          code: 'INR');
+      expect(inr, contains('"coffee 150"'));
+    });
+
+    test('a failed cloud call is remembered so the header can say so',
+        () async {
+      final down = AiAssistantProvider(assistantService: _FailingService());
+      await reply(down, 'tell me a joke', cloud: true);
+      expect(down.cloudUnreachable, isTrue);
+
+      final up = AiAssistantProvider(
+          assistantService: _FakeAssistantService(AiIntent.unsupported()));
+      await reply(up, 'tell me a joke', cloud: true);
+      expect(up.cloudUnreachable, isFalse);
+    });
+  });
 }
 
 class _FakeAssistantService extends AiAssistantService {
@@ -351,5 +416,19 @@ class _FakeTransactions extends TransactionProvider {
   @override
   Future<void> updateTransaction(Transaction transaction) async {
     updated.add(transaction.id);
+  }
+}
+
+class _FailingService extends AiAssistantService {
+  @override
+  Future<AiIntent> parseMessage({
+    required String functionUrl,
+    required String message,
+    required String currencyCode,
+    required String currencySymbol,
+    required List<Category> categories,
+    required List<Account> accounts,
+  }) async {
+    throw AiAssistantException('AI sign-in failed (526). Try again later.');
   }
 }

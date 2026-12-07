@@ -165,8 +165,8 @@ class DebtSummaryWidget extends StatelessWidget {
                         ],
                       ),
                       Text(
-                        UtilityFunction.addCommaWithSign(netPosition.abs(),
-                            currencySymbol: currencySymbol),
+                        // Say it in text too, not by colour alone.
+                        '${netPosition < 0 ? '−' : ''}${UtilityFunction.addCommaWithSign(netPosition.abs(), currencySymbol: currencySymbol)}',
                         style: AppTextStyles.bodyLarge.copyWith(
                           color: netPosition >= 0
                               ? AppColors.positive

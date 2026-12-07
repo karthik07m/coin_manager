@@ -656,7 +656,7 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
                         totalIncome += amt;
                       }
                     }
-                  } else {
+                  } else if (!transaction.isLoan || _selectedAccountId != null) {
                     if (transaction.isExpense) {
                       totalExpense += amt;
                     } else {

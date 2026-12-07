@@ -104,7 +104,7 @@ class _AccountsPieChartState extends State<AccountsPieChart>
 
         // Aggregate expenses
         for (var transaction in transactions) {
-          if (transaction.isExpense) {
+          if (transaction.isExpense && !transaction.excludedFromTotals) {
             final accId = transaction.accountId;
             final amt = transactionProvider.baseAmount(transaction);
             if (accountSpending.containsKey(accId)) {

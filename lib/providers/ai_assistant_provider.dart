@@ -51,7 +51,7 @@ class AiAssistantProvider extends ChangeNotifier {
         .getTransactionsByType(startDate: start, endDate: endOfDay);
     final needle = term.toLowerCase();
     final matches = rows
-        .where((t) => !t.isTransfer && t.title.toLowerCase().contains(needle))
+        .where((t) => !t.excludedFromTotals && t.title.toLowerCase().contains(needle))
         .toList()
       ..sort((a, b) => b.date.compareTo(a.date));
     return matches;
@@ -71,6 +71,20 @@ class AiAssistantProvider extends ChangeNotifier {
   String? _lastSavedLabel;
 
   List<AiAssistantMessage> get messages => List.unmodifiable(_messages);
+
+  /// Unfolds a long list's hidden rows in place.
+  void showMore(AiAssistantMessage message) {
+    final i = _messages.indexOf(message);
+    if (i < 0 || message.more == null) return;
+    _messages[i] = AiAssistantMessage(
+      role: message.role,
+      text: '${message.text}\n${message.more}',
+      createdAt: message.createdAt,
+      transactionDraft: message.transactionDraft,
+      suggestions: message.suggestions,
+    );
+    notifyListeners();
+  }
   AiTransactionDraft? get pendingDraft => _pendingDraft;
   AiTransferDraft? get pendingTransfer => _pendingTransfer;
   bool get hasPendingEdit => _pendingEdit != null;
@@ -79,6 +93,13 @@ class AiAssistantProvider extends ChangeNotifier {
   /// once. Null means "not known yet", not "none left".
   int? get creditsRemaining => _assistantService.lastCreditsRemaining;
   bool get isLoading => _isLoading;
+
+  /// The last cloud call failed. The header said "Cloud AI enabled" while
+  /// every cloud request was failing; this lets it say so instead.
+  // ponytail: learned from the first failed call, not probed on open; add a
+  // health check if users should see it before they ask anything.
+  bool _cloudUnreachable = false;
+  bool get cloudUnreachable => _cloudUnreachable;
 
   static const _confirmWords = [
     'yes',
@@ -102,21 +123,65 @@ class AiAssistantProvider extends ChangeNotifier {
     'discard',
   ];
 
-  static const _helpText = 'Here\'s what I can do:\n\n'
-      '**Log money**\n'
-      '•  "coffee 150" or "spent 2k on groceries yesterday"\n'
-      '•  "got salary 50000" · "paid 300 uber from cash"\n'
-      '•  "transfer 500 from chase to cash"\n\n'
-      '**Answer questions**\n'
-      '•  "how much did I spend this week?"\n'
-      '•  "top category last month" · "biggest expense"\n'
-      '•  "find netflix" · "when did I last pay rent?"\n'
-      '•  "what\'s my net worth?" · "how\'s my budget?"\n\n'
-      '**Advise**\n'
-      '•  "my spending habits" · "how can I save money?"\n'
-      '•  "compare this month vs last"\n\n'
-      'I remember context: after a question, just say "and last month?". '
-      'Made a mistake? Say "undo".';
+  /// Example amounts sized for the user's currency: "coffee 150" read as a
+  /// $150 coffee to a USD user, so the examples looked broken.
+  // ponytail: two sizes by currency code; a per-currency table if the
+  // large-unit amounts read oddly somewhere (yen, won).
+  static ({
+    String coffee,
+    String lunch,
+    String groceries,
+    String salary,
+    String rent,
+    String ride,
+    String transfer,
+  }) examplesFor(String currencyCode) {
+    const largeUnit = {
+      'INR', 'PKR', 'LKR', 'NPR', 'BDT', 'JPY', 'KRW', 'IDR', 'VND', 'HUF',
+      'CLP', 'COP', 'PHP', 'THB', 'RUB', 'KZT', 'NGN', 'ISK', 'ARS', 'KES',
+      'UGX', 'TZS',
+    };
+    return largeUnit.contains(currencyCode.toUpperCase())
+        ? (
+            coffee: '150',
+            lunch: '250',
+            groceries: '2k',
+            salary: '50000',
+            rent: '25000',
+            ride: '300',
+            transfer: '500',
+          )
+        : (
+            coffee: '5',
+            lunch: '12',
+            groceries: '80',
+            salary: '4000',
+            rent: '1500',
+            ride: '18',
+            transfer: '200',
+          );
+  }
+
+  static String _helpText(String currencyCode) {
+    final ex = examplesFor(currencyCode);
+    return 'Here\'s what I can do:\n\n'
+        '**Log money** — nothing is saved until you tap Save\n'
+        '•  "coffee ${ex.coffee}" or "spent ${ex.groceries} on groceries yesterday"\n'
+        '•  "got salary ${ex.salary}" · "paid ${ex.ride} uber from cash"\n'
+        '•  "rent ${ex.rent} every month" · "transfer ${ex.transfer} from chase to cash"\n\n'
+        '**Fix mistakes**\n'
+        '•  "change that to ${ex.lunch}" · "delete the coffee from yesterday"\n'
+        '•  "undo" removes the last thing I saved\n\n'
+        '**Answer questions**\n'
+        '•  "how much did I spend this week?"\n'
+        '•  "top category last month" · "biggest expense"\n'
+        '•  "find netflix" · "when did I last pay rent?"\n'
+        '•  "what\'s my net worth?" · "how\'s my budget?"\n\n'
+        '**Advise**\n'
+        '•  "my spending habits" · "how can I save money?"\n'
+        '•  "compare this month vs last"\n\n'
+        'I remember context: after a question, just say "and last month?".';
+  }
 
   static const _summarySuggestions = [
     'My spending habits',
@@ -143,6 +208,7 @@ class AiAssistantProvider extends ChangeNotifier {
     TransactionProvider? transactionProvider,
     double? budgetTotal,
     double? budgetSpent,
+    double? budgetOutside,
   }) async {
     final trimmed = message.trim();
     if (trimmed.isEmpty || _isLoading) return;
@@ -201,18 +267,24 @@ class AiAssistantProvider extends ChangeNotifier {
 
       if (intent == null) {
         if (aiEnabled && functionUrl.trim().isNotEmpty) {
-          intent = await _assistantService.parseMessage(
-            functionUrl: functionUrl,
-            message: trimmed,
-            currencyCode: currencyCode,
-            currencySymbol: currencySymbol,
-            categories: categories,
-            accounts: accounts,
-          );
+          try {
+            intent = await _assistantService.parseMessage(
+              functionUrl: functionUrl,
+              message: trimmed,
+              currencyCode: currencyCode,
+              currencySymbol: currencySymbol,
+              categories: categories,
+              accounts: accounts,
+            );
+            _cloudUnreachable = false;
+          } catch (_) {
+            _cloudUnreachable = true;
+            rethrow;
+          }
         } else {
           _messages.add(
             AiAssistantMessage.assistant(
-              _didNotCatch(trimmed),
+              _didNotCatch(trimmed, currencyCode),
               suggestions: const [
                 'Help',
                 'What\'s my net worth?',
@@ -233,6 +305,7 @@ class AiAssistantProvider extends ChangeNotifier {
         transactionProvider: transactionProvider,
         budgetTotal: budgetTotal,
         budgetSpent: budgetSpent,
+        budgetOutside: budgetOutside,
       );
     } catch (error) {
       _messages.add(
@@ -240,7 +313,8 @@ class AiAssistantProvider extends ChangeNotifier {
           error is AiAssistantException
               ? error.message
               : '😅 AI is unavailable right now, but quick commands like '
-                  '"Add expense 200 coffee" always work — no internet needed.',
+                  '"coffee ${examplesFor(currencyCode).coffee}" always work — '
+                  'no internet needed.',
         ),
       );
     } finally {
@@ -333,14 +407,15 @@ class AiAssistantProvider extends ChangeNotifier {
 
   /// A fallback that reflects what the message looked like, instead of the
   /// same six examples every time.
-  String _didNotCatch(String message) {
+  String _didNotCatch(String message, String currencyCode) {
     final hasNumber = RegExp(r'\d').hasMatch(message);
     if (hasNumber) {
+      final ex = examplesFor(currencyCode);
       return '🤔 I saw a number but couldn\'t tell what to do with it. To '
           'log it, try:\n\n'
-          '•  "coffee 150"\n'
-          '•  "spent 500 on groceries yesterday"\n'
-          '•  "got salary 50000"\n\n'
+          '•  "coffee ${ex.coffee}"\n'
+          '•  "spent ${ex.groceries} on groceries yesterday"\n'
+          '•  "got salary ${ex.salary}"\n\n'
           'Or say "help" to see everything I understand.';
     }
     return '🤔 I didn\'t quite catch that. Try one of these:\n\n'
@@ -360,11 +435,12 @@ class AiAssistantProvider extends ChangeNotifier {
     TransactionProvider? transactionProvider,
     double? budgetTotal,
     double? budgetSpent,
+    double? budgetOutside,
   }) async {
     switch (intent.type) {
       case AiIntentType.help:
         _messages.add(AiAssistantMessage.assistant(
-          _helpText,
+          _helpText(currencyCode),
           suggestions: const [
             'How much did I spend this week?',
             'What\'s my net worth?',
@@ -374,7 +450,7 @@ class AiAssistantProvider extends ChangeNotifier {
         return;
       case AiIntentType.smallTalk:
         _messages.add(AiAssistantMessage.assistant(
-          _smallTalkReply(intent.message),
+          _smallTalkReply(intent.message, currencyCode),
           suggestions: const [
             'How\'s my budget?',
             'How much did I spend today?',
@@ -431,7 +507,8 @@ class AiAssistantProvider extends ChangeNotifier {
       case AiIntentType.budgetQuery:
         _messages.add(AiAssistantMessage.assistant(
           _budgetAnswer(
-              budgetTotal, budgetSpent, currencySymbol, currencyCode),
+              budgetTotal, budgetSpent, currencySymbol, currencyCode,
+              outside: budgetOutside),
           suggestions: const [
             'Top category this month',
             'What\'s my net worth?',
@@ -680,7 +757,7 @@ class AiAssistantProvider extends ChangeNotifier {
     _lastSavedLabel = null;
   }
 
-  String _smallTalkReply(String greeting) {
+  String _smallTalkReply(String greeting, String currencyCode) {
     if (greeting.startsWith('thank')) {
       return 'Anytime! 🙌 Anything else you want to check?';
     }
@@ -693,8 +770,9 @@ class AiAssistantProvider extends ChangeNotifier {
         : hour < 17
             ? 'afternoon'
             : 'evening';
-    return 'Hey! 👋 Good $time. Log something like "coffee 150", or ask me '
-        'how your month is going.';
+    return 'Hey! 👋 Good $time. Log something like '
+        '"coffee ${examplesFor(currencyCode).coffee}", or ask me how your '
+        'month is going.';
   }
 
   void cancelPendingDraft() {
@@ -894,8 +972,9 @@ class AiAssistantProvider extends ChangeNotifier {
     double? total,
     double? spent,
     String symbol,
-    String code,
-  ) {
+    String code, {
+    double? outside,
+  }) {
     if (total == null || total <= 0) {
       return 'You haven\'t set a monthly budget yet — set one in the Budget '
           'tab and I\'ll track it for you. 📊';
@@ -903,25 +982,43 @@ class AiAssistantProvider extends ChangeNotifier {
     final used = spent ?? 0;
     final pct = UtilityFunction.budgetPercent(used / total * 100);
     String money(double v) => _money(v, symbol, code);
+    // A category-scoped budget leaves some spending out. Without saying so,
+    // "$545 of $1,500 used" sat next to "$2,605 spent this month" with no
+    // way to tell why.
+    final scopeNote = (outside ?? 0) >= 0.01
+        ? '\n\nOnly categories with a budget count here — '
+            '${money(outside!)} spent outside them this month isn\'t included.'
+        : '';
     if (used > total) {
       return '🚨 You\'re over budget: spent ${money(used)} of '
-          '${money(total)} ($pct). Over by ${money(used - total)}.';
+          '${money(total)} ($pct). Over by ${money(used - total)}.$scopeNote';
     }
     final now = DateTime.now();
     final daysLeft = BudgetPeriod.daysRemaining(now);
     final left = total - used;
     final perDay = daysLeft > 0 ? left / daysLeft : left;
     // Pace: are they ahead of or behind an even spread of the budget?
+    // Counted the way the Home card counts it, so the two agree.
     final daysInMonth = BudgetPeriod.daysInMonth(now);
-    final elapsed = (BudgetPeriod.daysElapsed(now) + 1).clamp(1, daysInMonth);
+    final elapsed = (daysInMonth - daysLeft).clamp(1, daysInMonth);
     final expected = total * elapsed / daysInMonth;
-    final pace = used <= expected
-        ? 'You\'re on track — ${money(expected - used)} under an even pace.'
-        : 'Slightly ahead of pace — ${money(used - expected)} over an even '
-            'spread.';
+    final usedPct = used / total * 100;
+    final gap = money((used - expected).abs());
+    final pace = switch (
+        BudgetPeriod.pace(usedPct, usedPct - elapsed / daysInMonth * 100)) {
+      BudgetPace.fast || BudgetPace.over =>
+        '🔥 Spending fast — $gap over an even pace. Keep to '
+            '${money(perDay)} a day to finish within budget.',
+      BudgetPace.watch => used > expected
+          ? '👀 A little ahead of pace — $gap over an even spread.'
+          : '👀 On pace, but $pct of the budget is already used.',
+      BudgetPace.onTrack => used > expected
+          ? 'You\'re on track — just $gap over an even spread.'
+          : 'You\'re on track — $gap under an even pace.',
+    };
     return '📊 Budget: ${money(used)} of ${money(total)} used ($pct).\n'
         '${money(left)} left · about ${money(perDay)} a day for the next '
-        '$daysLeft day${daysLeft == 1 ? '' : 's'}.\n\n$pace';
+        '$daysLeft day${daysLeft == 1 ? '' : 's'}.\n\n$pace$scopeNote';
   }
 
   int _fallbackCategoryId(List<Category> categories, bool isExpense) {

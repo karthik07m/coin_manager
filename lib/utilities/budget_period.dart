@@ -1,5 +1,26 @@
+/// How spending compares with an even spread of the month's budget. Shared
+/// by the Home card and the assistant so they never disagree: the assistant
+/// used to call 61% over pace "slightly ahead" while Home said "Spending fast".
+enum BudgetPace {
+  onTrack('On track'),
+  watch('Watch it'),
+  fast('Spending fast'),
+  over('Over budget');
+
+  const BudgetPace(this.label);
+  final String label;
+}
+
 class BudgetPeriod {
   const BudgetPeriod._();
+
+  /// [paceDelta] is budget-% used minus month-% elapsed, in points.
+  static BudgetPace pace(double usedPercent, double paceDelta) {
+    if (usedPercent >= 100) return BudgetPace.over;
+    if (paceDelta > 15) return BudgetPace.fast;
+    if (usedPercent >= 80 || paceDelta > 6) return BudgetPace.watch;
+    return BudgetPace.onTrack;
+  }
 
   static String keyFor(DateTime date) {
     final month = date.month.toString().padLeft(2, '0');

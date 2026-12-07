@@ -172,6 +172,27 @@ class DebtDBHelper {
 
   // ===== DEBT OPERATIONS =====
 
+  /// Fills in [Debt.interestAccrued] from the stored payment rows.
+  Future<Debt> _withInterest(Debt debt, DatabaseExecutor db) async {
+    if (!debt.accruesInterest) {
+      debt.interestAccrued = 0;
+      return debt;
+    }
+    final rows = await db.query(paymentsTable,
+        columns: [paymentColumnAmount],
+        where: '$paymentColumnDebtId = ?',
+        whereArgs: [debt.id],
+        orderBy: '$paymentColumnPaymentDate, $paymentColumnCreatedOn');
+    debt.applyInterest([
+      for (final row in rows) (row[paymentColumnAmount] as num).toDouble()
+    ]);
+    return debt;
+  }
+
+  Future<List<Debt>> _fromRows(
+          List<Map<String, dynamic>> rows, DatabaseExecutor db) =>
+      Future.wait(rows.map((row) => _withInterest(Debt.fromMap(row), db)));
+
   Future<int> insertDebt(Debt debt) async {
     var dbClient = await database;
     try {
@@ -187,7 +208,7 @@ class DebtDBHelper {
     try {
       final List<Map<String, dynamic>> debts =
           await dbClient.query(debtsTable, orderBy: '$columnModifiedOn DESC');
-      return debts.map((map) => Debt.fromMap(map)).toList();
+      return await _fromRows(debts, dbClient);
     } catch (e) {
       debugPrint('DebtDB error: $e');
       return [];
@@ -203,7 +224,7 @@ class DebtDBHelper {
         whereArgs: [id],
       );
       if (maps.isNotEmpty) {
-        return Debt.fromMap(maps.first);
+        return await _withInterest(Debt.fromMap(maps.first), dbClient);
       }
     } catch (e) {
       debugPrint('DebtDB error: $e');
@@ -215,6 +236,9 @@ class DebtDBHelper {
   Future<int> updateDebt(Debt debt) async {
     var dbClient = await database;
     try {
+      // An edit can change the rate or amount, and with them the balance.
+      await _withInterest(debt, dbClient);
+      debt.updateStatus();
       return await dbClient.update(debtsTable, debt.toMap(),
           where: '$columnId = ?', whereArgs: [debt.id]);
     } catch (e) {
@@ -247,7 +271,7 @@ class DebtDBHelper {
         whereArgs: [isLiability ? 1 : 0],
         orderBy: '$columnDueDate ASC, $columnModifiedOn DESC',
       );
-      return debts.map((map) => Debt.fromMap(map)).toList();
+      return await _fromRows(debts, dbClient);
     } catch (e) {
       debugPrint('DebtDB error: $e');
       return [];
@@ -263,7 +287,7 @@ class DebtDBHelper {
         whereArgs: [status.index],
         orderBy: '$columnDueDate ASC, $columnModifiedOn DESC',
       );
-      return debts.map((map) => Debt.fromMap(map)).toList();
+      return await _fromRows(debts, dbClient);
     } catch (e) {
       debugPrint('DebtDB error: $e');
       return [];
@@ -317,6 +341,7 @@ class DebtDBHelper {
         final debt = Debt.fromMap(rows.single);
         debt.amountPaid =
             (debt.amountPaid - payment.amount).clamp(0, double.infinity);
+        await _withInterest(debt, txn);
         debt.updateStatus();
         debt.modifiedOn = DateTime.now();
         await txn.update(debtsTable, debt.toMap(),
@@ -345,8 +370,8 @@ class DebtDBHelper {
       final rows = await txn.query(debtsTable,
           where: '$columnId = ?', whereArgs: [payment.debtId]);
       if (rows.isEmpty) return false;
-      final debt = Debt.fromMap(rows.single);
-      if (payment.amount > debt.getRemainingAmount() + 0.005) return false;
+      final debt = await _withInterest(Debt.fromMap(rows.single), txn);
+      if (payment.amount > debt.maxPayment + 0.005) return false;
       if (payment.transactionId != null) {
         final links = await txn.rawQuery('''
           SELECT id FROM debts WHERE transaction_id = ?
@@ -357,6 +382,7 @@ class DebtDBHelper {
       }
       await txn.insert(paymentsTable, payment.toMap());
       debt.amountPaid += payment.amount;
+      await _withInterest(debt, txn);
       debt.updateStatus();
       debt.modifiedOn = DateTime.now();
       await txn.update(debtsTable, debt.toMap(),

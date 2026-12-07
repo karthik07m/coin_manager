@@ -277,7 +277,7 @@ class _TransactionListState extends State<TransactionList> {
     double expense = 0;
 
     for (final transaction in transactions) {
-      if (transaction.isTransfer) continue;
+      if (transaction.excludedFromTotals) continue;
       final amt = provider.baseAmount(transaction);
       if (transaction.isExpense) {
         expense += amt;
@@ -296,7 +296,7 @@ class _TransactionListState extends State<TransactionList> {
     final provider = context.read<TransactionProvider>();
 
     for (final transaction in transactions) {
-      if (transaction.isTransfer) continue;
+      if (transaction.excludedFromTotals) continue;
       final day = _dateOnly(transaction.date);
       final amt = provider.baseAmount(transaction);
       final current = totals[day] ?? (income: 0.0, expense: 0.0);

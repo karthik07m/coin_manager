@@ -203,4 +203,21 @@ void main() {
       }
     });
   });
+
+  test("upcoming bills start tomorrow: today's row is already spent", () async {
+    final today = DateTime(now.year, now.month, now.day, 8);
+    final tomorrow = DateTime(now.year, now.month, now.day + 1);
+    await seedRecurring(id: 'rent', title: 'Rent', date: today);
+    await seedRecurring(id: 'loan', title: 'Car Loan', date: tomorrow);
+
+    final upcoming = await dbHelper.getAllUpcomingRecurringTransactions();
+    // On the last day of the month nothing is left to come.
+    expect(upcoming.map((t) => t.title),
+        tomorrow.month == now.month ? ['Car Loan'] : isEmpty);
+
+    // Reminders still see a bill due today.
+    final forReminders =
+        await dbHelper.getAllUpcomingRecurringTransactions(includeToday: true);
+    expect(forReminders.map((t) => t.title), contains('Rent'));
+  });
 }
