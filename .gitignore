@@ -58,3 +58,6 @@ app.*.map.json
 **/* [0-9].*
 **/* [0-9][0-9]
 **/* [0-9][0-9].*
+
+# Promo videos and audio, kept out of the repo
+marketing/
