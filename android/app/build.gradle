@@ -52,7 +52,7 @@ android {
 
     defaultConfig {
         applicationId "com.budget.coinly"
-        minSdkVersion 23
+        minSdkVersion 24
         // Google Play requires apps to target API 36 or higher.
         targetSdkVersion 36
         versionCode flutterVersionCode.toInteger()

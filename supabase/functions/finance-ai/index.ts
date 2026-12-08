@@ -63,7 +63,7 @@ serve(async (req) => {
     }
 
     const response = await new Anthropic({ apiKey }).messages.create({
-      model: "claude-sonnet-5",
+      model: "claude-haiku-5-5",
       max_tokens: 16000,
       output_config: { effort: "low" }, // short extraction task
       messages: [{ role: "user", content: buildPrompt(body) }],
