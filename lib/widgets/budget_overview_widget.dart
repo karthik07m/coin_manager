@@ -10,6 +10,7 @@ import '../utilities/constants.dart';
 import '../utilities/theme_helper.dart';
 import '../utilities/functions.dart';
 import '../utilities/budget_period.dart';
+import '../utilities/budget_scope_summary.dart';
 import '../screens/manage_budget.dart';
 import '../screens/all_transactions_screen.dart';
 import 'package:intl/intl.dart';
@@ -95,7 +96,7 @@ class BudgetOverviewWidget extends StatelessWidget {
                 ),
                 const SizedBox(height: AppDimensions.spacing8),
                 Text(
-                  'Create smart category budgets from your\nincome and monthly budget, then adjust if needed.',
+                  'Start with a suggested split for each category, then adjust it.',
                   style: AppTextStyles.bodyMedium.copyWith(
                     color: context.textSecondary,
                   ),
@@ -151,12 +152,15 @@ class BudgetOverviewWidget extends StatelessWidget {
                     color: context.textSecondary,
                   ),
                 ),
-                Text(
-                  '$daysRemaining days left',
-                  style: AppTextStyles.caption.copyWith(
-                    color: context.textSecondary,
+                // Only a running month has days left; the rest said "0" or
+                // counted a whole month that hasn't started.
+                if (daysRemaining > 0 && !startDate.isAfter(DateTime.now()))
+                  Text(
+                    '$daysRemaining day${daysRemaining == 1 ? '' : 's'} left',
+                    style: AppTextStyles.caption.copyWith(
+                      color: context.textSecondary,
+                    ),
                   ),
-                ),
               ],
             ),
             const SizedBox(height: AppDimensions.spacing12),
@@ -174,11 +178,6 @@ class BudgetOverviewWidget extends StatelessWidget {
                 startDate,
                 endDate,
               );
-              final txCount = transactionProvider.getCategoryTransactionCount(
-                category.id!,
-                startDate,
-                endDate,
-              );
 
               return BudgetProgressCard(
                 categoryName: category.name,
@@ -186,7 +185,6 @@ class BudgetOverviewWidget extends StatelessWidget {
                 categoryColor: category.color,
                 budgetAmount: budget,
                 spentAmount: spent,
-                transactionCount: txCount,
                 daysRemaining: daysRemaining,
                 daysElapsed: daysElapsed,
                 periodDays: periodDays,
@@ -271,7 +269,6 @@ class BudgetOverviewWidget extends StatelessWidget {
       ),
     );
   }
-
 }
 
 class _BudgetHistoryItem {
@@ -318,11 +315,16 @@ class _BudgetPeriodHistoryStripState extends State<_BudgetPeriodHistoryStrip> {
   static const int _monthsShown = 6;
 
   Future<List<_BudgetHistoryItem>>? _historyFuture;
+  bool _wasVisible = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _historyFuture ??= _loadHistory();
+    // Reloads on coming back to the tab too: spending may have been added
+    // or edited since.
+    final visible = TickerMode.of(context);
+    if (visible && !_wasVisible) _historyFuture = _loadHistory();
+    _wasVisible = visible;
   }
 
   @override
@@ -341,6 +343,9 @@ class _BudgetPeriodHistoryStripState extends State<_BudgetPeriodHistoryStrip> {
     final transactionProvider =
         Provider.of<TransactionProvider>(context, listen: false);
 
+    final categories =
+        Provider.of<CategoryProvider>(context, listen: false).categories;
+
     final months = List.generate(
       _monthsShown,
       (index) => DateTime(
@@ -354,17 +359,29 @@ class _BudgetPeriodHistoryStripState extends State<_BudgetPeriodHistoryStrip> {
     for (final month in months) {
       final startDate = BudgetPeriod.startOfMonth(month);
       final endDate = BudgetPeriod.endOfMonth(month);
-      final budget = await budgetProvider.fetchTotalBudget(
-        BudgetPeriod.keyFor(month),
-      );
-      final spent = await transactionProvider.getExpenseTotalForRange(
+      final budget =
+          await budgetProvider.monthBudget(BudgetPeriod.keyFor(month));
+      final expenses = await transactionProvider.getExpensesForRange(
         startDate: startDate,
         endDate: endDate,
       );
-
-      history.add(
-        _BudgetHistoryItem(month: month, budget: budget, spent: spent),
+      // Counted like the card above, so the same month never shows two
+      // different totals.
+      final summary = BudgetScopeSummary.compute(
+        monthExpenses: expenses,
+        amountOf: transactionProvider.baseAmount,
+        scope: budget.scope,
+        budgetedCategoryIds: BudgetScopeSummary.budgetedCategoryIds(
+          categories: categories,
+          budgetFor: (name) => budget.categoryBudgets[name] ?? 0,
+        ),
       );
+
+      history.add(_BudgetHistoryItem(
+        month: month,
+        budget: budget.effectiveTotal,
+        spent: summary.countedSpent,
+      ));
     }
 
     return history;
@@ -537,7 +554,9 @@ class _BudgetPeriodHistoryStripState extends State<_BudgetPeriodHistoryStrip> {
             ),
             const SizedBox(height: 2),
             Text(
-              'of ${UtilityFunction.formatMoney(item.budget, symbol: currencySymbol)}',
+              item.budget > 0
+                  ? 'of ${UtilityFunction.formatMoney(item.budget, symbol: currencySymbol)}'
+                  : 'spent',
               style: AppTextStyles.caption.copyWith(
                 color: context.textSecondary,
                 fontSize: 10,

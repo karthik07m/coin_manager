@@ -29,6 +29,11 @@ class MonthBudgetSnapshot {
 
   String get label => DateFormat('MMMM yyyy').format(month);
 
+  /// The saved total, or the category sum for months saved without one.
+  double get effectiveTotal => totalBudget > 0
+      ? totalBudget
+      : categoryBudgets.values.fold(0.0, (sum, value) => sum + value);
+
   bool get isEmpty =>
       totalBudget <= 0 && categoryBudgets.values.every((value) => value <= 0);
 }
@@ -66,15 +71,9 @@ class MonthlyBudgetProvider with ChangeNotifier {
     return _monthlyBudgets.fold(0.0, (sum, b) => sum + b.getBudget(month));
   }
 
-  Future<double> fetchTotalBudget(String month) async {
-    if (_totalBudgets.containsKey(month)) {
-      return _totalBudgets[month] ?? 0.0;
-    }
-
-    final total = await _dbHelper.getTotalBudget(month);
-    _totalBudgets[month] = total;
-    return total;
-  }
+  /// Reloads every month already loaded, e.g. after cloud sync.
+  Future<void> reload() =>
+      Future.wait(_totalBudgets.keys.toList().map(loadMonthlyData));
 
   // Initialize and load data for the current month
   Future<void> loadMonthlyData(String month) async {
@@ -114,8 +113,8 @@ class MonthlyBudgetProvider with ChangeNotifier {
     notifyListeners(); // Notify listeners about the changes
 
     await _dbHelper.setBudget(categoryName, month, budget);
-    ActivityLogger().updated(ActivityEntity.budget, categoryName,
-        amount: budget);
+    ActivityLogger()
+        .updated(ActivityEntity.budget, categoryName, amount: budget);
   }
 
   void _cacheCategoryBudget(String categoryName, String month, double budget) {
@@ -186,15 +185,22 @@ class MonthlyBudgetProvider with ChangeNotifier {
   /// The most recent month before [month] that has a budget on record.
   Future<MonthBudgetSnapshot?> previousMonthBudget(String month) async {
     final previousKey = await _dbHelper.latestBudgetedMonthBefore(month);
-    if (previousKey == null) return null;
-
-    return MonthBudgetSnapshot(
-      monthKey: previousKey,
-      totalBudget: await _dbHelper.getTotalBudget(previousKey),
-      categoryBudgets: await _dbHelper.getAllBudgetsForMonth(previousKey),
-      scope: await _dbHelper.getBudgetScope(previousKey),
-    );
+    return previousKey == null ? null : monthBudget(previousKey);
   }
+
+  /// One month's budget as stored, without loading it into this provider.
+  Future<MonthBudgetSnapshot> monthBudget(String month) async =>
+      MonthBudgetSnapshot(
+        monthKey: month,
+        totalBudget: await _dbHelper.getTotalBudget(month),
+        categoryBudgets: await _dbHelper.getAllBudgetsForMonth(month),
+        scope: await _dbHelper.getBudgetScope(month),
+      );
+
+  /// True once the user has saved or cleared this month, so filling it in
+  /// automatically would undo their choice.
+  Future<bool> isMonthDecided(String month) async =>
+      await _dbHelper.hasTotalRow(month) || await hasBudgetFor(month);
 
   /// True when the user has actually budgeted for this month — an overall
   /// figure or at least one category.
@@ -210,7 +216,7 @@ class MonthlyBudgetProvider with ChangeNotifier {
   /// nothing set yet. Returns the month it copied from, or null if it did
   /// nothing. This is what keeps every month tracked without retyping.
   Future<String?> rollOverBudget(String month) async {
-    if (await hasBudgetFor(month)) return null;
+    if (await isMonthDecided(month)) return null;
 
     final previous = await previousMonthBudget(month);
     if (previous == null || previous.isEmpty) return null;
@@ -249,6 +255,9 @@ class MonthlyBudgetProvider with ChangeNotifier {
   /// Resets a month back to "no budget set".
   Future<void> clearMonth(String month) async {
     await _dbHelper.clearMonth(month);
+    // Remember the choice: without a row, the next launch copied last
+    // month's budget straight back in.
+    await _dbHelper.setTotalBudget(month, 0);
 
     _totalBudgets[month] = 0.0;
     _scopes.remove(month);

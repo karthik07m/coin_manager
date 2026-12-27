@@ -24,13 +24,8 @@ class DebtProvider with ChangeNotifier {
   /// The debt a transaction was booked for, or null for a plain transaction.
   DebtLink? linkFor(String transactionId) => _links[transactionId];
 
-  /// Fired when a transaction becomes, or stops being, a loan or repayment.
-  /// Wired to TransactionProvider.refreshLoanFlags() in main.
-  Future<void> Function()? onLinksChanged;
-
   Future<void> _refreshLinks() async {
     final rows = await _dbHelper.getTransactionLinks();
-    final previous = _links.keys.toSet();
     _links = {
       for (final row in rows)
         row['transaction_id'] as String: DebtLink(
@@ -42,7 +37,6 @@ class DebtProvider with ChangeNotifier {
           ),
         ),
     };
-    if (!setEquals(previous, _links.keys.toSet())) await onLinksChanged?.call();
   }
 
   static String _linkLabel(

@@ -1,8 +1,8 @@
+import '../utilities/db_dir.dart';
+import '../utilities/id_generator.dart';
 import 'package:flutter/foundation.dart';
 import 'dart:async';
-import 'dart:io';
 import 'package:path/path.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 import '../models/debt.dart';
 import '../models/debt_payment.dart';
@@ -66,8 +66,7 @@ class DebtDBHelper {
   }
 
   Future<Database> _initDB() async {
-    Directory documentsDirectory = await getApplicationDocumentsDirectory();
-    String path = join(documentsDirectory.path, 'debts.db');
+    String path = join(await dbDir(), 'debts.db');
     return await openDatabase(
       path,
       version: 4,
@@ -196,7 +195,7 @@ class DebtDBHelper {
   Future<int> insertDebt(Debt debt) async {
     var dbClient = await database;
     try {
-      return await dbClient.insert(debtsTable, debt.toMap());
+      return await dbClient.insert(debtsTable, withNewIntId(debt.toMap()));
     } catch (e) {
       debugPrint('DebtDB error: $e');
       return -1;
@@ -380,7 +379,7 @@ class DebtDBHelper {
         ''', [payment.transactionId, payment.transactionId]);
         if (links.isNotEmpty) return false;
       }
-      await txn.insert(paymentsTable, payment.toMap());
+      await txn.insert(paymentsTable, withNewIntId(payment.toMap()));
       debt.amountPaid += payment.amount;
       await _withInterest(debt, txn);
       debt.updateStatus();
@@ -394,7 +393,7 @@ class DebtDBHelper {
   Future<int> insertPayment(DebtPayment payment) async {
     var dbClient = await database;
     try {
-      return await dbClient.insert(paymentsTable, payment.toMap());
+      return await dbClient.insert(paymentsTable, withNewIntId(payment.toMap()));
     } catch (e) {
       debugPrint('DebtDB error: $e');
       return -1;

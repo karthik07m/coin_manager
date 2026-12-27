@@ -137,6 +137,9 @@ class SettingsProvider extends ChangeNotifier {
     ready = _loadSettings();
   }
 
+  /// Re-reads saved settings, e.g. after cloud sync changed the currency.
+  Future<void> reload() => _loadSettings();
+
   Future<void> _loadSettings() async {
     final prefs = await SharedPreferences.getInstance();
     // New installs follow the phone. A saved choice wins; builds before the
@@ -151,6 +154,10 @@ class SettingsProvider extends ChangeNotifier {
       _themeMode = legacyIsDark ? ThemeMode.dark : ThemeMode.light;
     } else if (prefs.getBool('isFirstLaunch') == false) {
       _themeMode = ThemeMode.dark;
+    } else {
+      // Brand new: save it, or the next launch takes this for an old install
+      // and switches it to dark.
+      await prefs.setString('themeMode', _themeMode.name);
     }
     _accentColorValue =
         prefs.getInt('accentColorValue') ?? defaultAccentColorValue;

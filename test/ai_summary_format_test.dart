@@ -70,7 +70,7 @@ void main() {
     final text = await summary();
 
     // Lifestyle should be the $200 dinner, not the $3,928 of housing.
-    expect(text, contains('Lifestyle \$200.00'));
+    expect(text, contains(r'Day-to-day (everything else) $200.00'));
     expect(
       text,
       isNot(contains('reviewing House Loan')),
@@ -218,7 +218,7 @@ void main() {
 
     // No "(3233%)" after it: the line ends at the dollar change.
     expect(text, contains('Essentials: \$2,000.00 vs \$60.00 — up \$1,940.00\n'));
-    expect(text, contains(r'House Rent +$2,000.00 — new this month'));
+    expect(text, contains(r'House Rent +$2,000.00 — none in July'));
     expect(text, contains('driven mostly by Dining Out'));
   });
 

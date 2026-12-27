@@ -1,7 +1,7 @@
+import '../utilities/db_dir.dart';
 import 'dart:async';
 import 'dart:io';
 import 'package:path/path.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 import '../models/receipt.dart';
 
@@ -28,8 +28,7 @@ class ReceiptDBHelper {
   }
 
   Future<Database> _initDB() async {
-    Directory documentsDirectory = await getApplicationDocumentsDirectory();
-    String path = join(documentsDirectory.path, 'receipts.db');
+    String path = join(await dbDir(), 'receipts.db');
     return await openDatabase(
       path,
       version: 1,

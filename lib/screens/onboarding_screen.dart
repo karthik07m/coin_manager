@@ -1,15 +1,20 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'cloud_sync_screen.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_staggered_animations/flutter_staggered_animations.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../providers/settings_provider.dart';
 import '../utilities/id_generator.dart';
 import '../providers/monthly_budget_provider.dart';
 import '../providers/category_provider.dart';
 import '../providers/transaction_provider.dart';
+import '../models/account.dart';
 import '../models/transaction.dart';
+import '../providers/account_provider.dart';
 import '../widgets/calculator_field.dart';
 import '../utilities/constants.dart';
 import '../utilities/budget_rules.dart';
@@ -41,39 +46,54 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   Map<String, double> _budgetAllocation = {};
   bool _isCompleting = false;
 
-  String _selectedCurrency = 'INR';
-  String _selectedCurrencySymbol = '₹';
+  bool _addThisMonth = true;
+  int? _incomeAccountId; // null until the user picks one
 
-  final List<Map<String, String>> _currencies = [
-    {'code': 'INR', 'symbol': '₹', 'name': 'Indian Rupee', 'flag': '🇮🇳'},
-    {'code': 'USD', 'symbol': '\$', 'name': 'US Dollar', 'flag': '🇺🇸'},
-    {'code': 'EUR', 'symbol': '€', 'name': 'Euro', 'flag': '🇪🇺'},
-    {'code': 'GBP', 'symbol': '£', 'name': 'British Pound', 'flag': '🇬🇧'},
-    {'code': 'JPY', 'symbol': '¥', 'name': 'Japanese Yen', 'flag': '🇯🇵'},
-    {'code': 'AUD', 'symbol': 'A\$', 'name': 'Australian Dollar', 'flag': '🇦🇺'},
-    {'code': 'CAD', 'symbol': 'C\$', 'name': 'Canadian Dollar', 'flag': '🇨🇦'},
-    {'code': 'CNY', 'symbol': '¥', 'name': 'Chinese Yuan', 'flag': '🇨🇳'},
+  // The phone's region decides the starting currency, listed first.
+  final AppCurrency _regionCurrency = currencyForCountry(
+      WidgetsBinding.instance.platformDispatcher.locale.countryCode);
+  late AppCurrency _currency = _regionCurrency;
+  late final List<AppCurrency> _currencies = [
+    _regionCurrency,
+    ...appCurrencies.where((c) => c != _regionCurrency),
   ];
 
-  List<Map<String, String>> get _filteredCurrencies {
+  List<AppCurrency> get _filteredCurrencies {
     if (_searchController.text.isEmpty) return _currencies;
     return _currencies.where((currency) {
       final query = _searchController.text.toLowerCase();
-      return currency['code']!.toLowerCase().contains(query) ||
-          currency['name']!.toLowerCase().contains(query);
+      return currency.code.toLowerCase().contains(query) ||
+          currency.name.toLowerCase().contains(query);
     }).toList();
   }
 
   BudgetRule get _selectedBudgetRule =>
-      _selectedCurrency == 'INR' ? indianBudgetRule : budgetRules.first;
+      _currency.code == 'INR' ? indianBudgetRule : budgetRules.first;
 
   double get _income =>
       double.tryParse(_incomeController.text.replaceAll(',', '')) ?? 0.0;
 
-  bool get _canContinue {
-    // Income step requires a valid income; everything else is always valid.
-    if (_currentPage == 2) return _income > 0;
-    return true;
+  /// Income is optional: without it there is no savings step, no budget and
+  /// no income entry.
+  bool get _hasIncome => _income > 0;
+
+  /// Where pay lands: the user's pick, else a bank account, else the default.
+  Account? _incomeAccount(AccountProvider provider) {
+    final accounts = provider.accounts;
+    return accounts.where((a) => a.id == _incomeAccountId).firstOrNull ??
+        accounts.where((a) => a.type == AccountType.checking).firstOrNull ??
+        provider.defaultAccount;
+  }
+
+  /// Date of the income entry setup creates, or null when it creates none.
+  DateTime? get _incomeDate {
+    if (!_hasIncome) return null;
+    final now = DateTime.now();
+    if (!_recurIncome) return _addThisMonth ? now : null;
+    return UtilityFunction.withTimeOf(
+        DateTime(now.year, now.month + (_addThisMonth ? 0 : 1),
+            _selectedIncomeDay),
+        now);
   }
 
   late AnimationController _fadeController;
@@ -106,6 +126,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
       vsync: this,
     );
 
+    Provider.of<AccountProvider>(context, listen: false).loadAccounts();
     _searchController.addListener(() => setState(() {}));
     // Live-update the Continue button and money math as income is typed.
     _incomeController.addListener(() => setState(() {}));
@@ -138,25 +159,24 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   }
 
   void _nextPage() {
-    if (!_canContinue) return;
     if (_currentPage < _pageCount - 1) {
       HapticFeedback.selectionClick();
-      _goToPage(_currentPage + 1);
+      // Savings is a share of income, so skipping income skips it too.
+      _goToPage(_currentPage + (_currentPage == 2 && !_hasIncome ? 2 : 1));
     }
   }
 
   void _previousPage() {
     if (_currentPage > 0) {
       HapticFeedback.selectionClick();
-      _goToPage(_currentPage - 1);
+      _goToPage(_currentPage - (_currentPage == 4 && !_hasIncome ? 2 : 1));
     }
   }
 
-  void _selectCurrency(Map<String, String> currency) {
+  void _selectCurrency(AppCurrency currency) {
     HapticFeedback.selectionClick();
     setState(() {
-      _selectedCurrency = currency['code']!;
-      _selectedCurrencySymbol = currency['symbol']!;
+      _currency = currency;
     });
     // Auto-advance shortly after picking — one less tap.
     Future.delayed(const Duration(milliseconds: 350), () {
@@ -206,12 +226,6 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     if (_isCompleting) return;
     final income = _income;
 
-    if (income <= 0) {
-      // Shouldn't happen (income step is gated), but guard anyway.
-      _goToPage(2);
-      return;
-    }
-
     setState(() => _isCompleting = true);
     HapticFeedback.mediumImpact();
 
@@ -224,36 +238,41 @@ class _OnboardingScreenState extends State<OnboardingScreen>
         Provider.of<TransactionProvider>(context, listen: false);
     final monthlyBudgetProvider =
         Provider.of<MonthlyBudgetProvider>(context, listen: false);
+    final accountProvider =
+        Provider.of<AccountProvider>(context, listen: false);
+    final incomeDate = _incomeDate;
 
     // Save currency to settings
     await settingsProvider.setCurrency(
-        _selectedCurrency, _selectedCurrencySymbol);
+        _currency.code, _currency.symbol);
 
-    // Create Income transaction
-    final incomeTransaction = Transaction.createNew(
-      id: newId(),
-      amount: income,
-      categoryId: defaultIncomeCat,
-      accountId: 1, // Default to Cash account
-      title: 'Monthly Income',
-      date: DateTime.now(),
-      isExpense: false,
-    );
-    await transactionProvider.addTransaction(incomeTransaction);
-    
-    // Prevent MenuScrn from duplicating this if auto-income is enabled
-    final now = DateTime.now();
-    await settingsProvider.markAutoIncomeAdded(now.year, now.month);
+    if (incomeDate != null) {
+      if (!accountProvider.isLoaded) await accountProvider.loadAccounts();
+      // A normal recurring entry, so it lands on the chosen day and can be
+      // edited or stopped from Settings > Recurring.
+      await transactionProvider.addTransaction(Transaction.createNew(
+        id: newId(),
+        amount: income,
+        categoryId: defaultIncomeCat,
+        accountId: _incomeAccount(accountProvider)?.id ?? 1,
+        title: 'Monthly Income',
+        date: incomeDate,
+        isExpense: false,
+        isRecurring: _recurIncome,
+      ));
+    }
 
-    // Apply budget to current month
-    final currentMonth = BudgetPeriod.keyFor(DateTime.now());
-    await monthlyBudgetProvider.setTotalBudget(currentMonth, budget);
+    if (_hasIncome) {
+      // Apply budget to current month
+      final currentMonth = BudgetPeriod.keyFor(DateTime.now());
+      await monthlyBudgetProvider.setTotalBudget(currentMonth, budget);
 
-    // Apply category allocations
-    await _calculateAllocation();
-    for (var entry in _budgetAllocation.entries) {
-      await monthlyBudgetProvider.setBudget(
-          entry.key, currentMonth, entry.value);
+      // Apply category allocations
+      await _calculateAllocation();
+      for (var entry in _budgetAllocation.entries) {
+        await monthlyBudgetProvider.setBudget(
+            entry.key, currentMonth, entry.value);
+      }
     }
 
     // Ask for notification permissions
@@ -264,7 +283,8 @@ class _OnboardingScreenState extends State<OnboardingScreen>
       income: income,
       budget: budget,
       budgetRule: _selectedBudgetRule.name,
-      recurIncome: _recurIncome,
+      // The recurring entry above covers this; the flag would add a second.
+      recurIncome: false,
       recurBudget: true, // Always apply budget monthly
       incomeDay: _selectedIncomeDay,
     );
@@ -276,6 +296,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   }
 
   Future<void> _askForNotifications() async {
+    if (kIsWeb) return; // browsers get no reminders from this app
     final bool? shouldRequest = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
@@ -467,73 +488,71 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                         ),
                       ),
                     const Spacer(),
-                    AnimatedOpacity(
-                      duration: const Duration(milliseconds: 200),
-                      opacity: _canContinue ? 1.0 : 0.45,
-                      child: ElevatedButton(
-                        onPressed: _isCompleting
-                            ? null
-                            : (_currentPage == _pageCount - 1
-                                ? _completeOnboarding
-                                : _nextPage),
-                        style: ElevatedButton.styleFrom(
-                          elevation: _canContinue ? 8 : 0,
-                          shadowColor: Theme.of(context)
-                              .colorScheme
-                              .primary
-                              .withValues(alpha: 0.5),
-                          backgroundColor:
-                              Theme.of(context).colorScheme.primary,
-                          foregroundColor:
-                              Theme.of(context).colorScheme.onPrimary,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 40, vertical: 16),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(30),
-                          ),
+                    ElevatedButton(
+                      onPressed: _isCompleting
+                          ? null
+                          : (_currentPage == _pageCount - 1
+                              ? _completeOnboarding
+                              : _nextPage),
+                      style: ElevatedButton.styleFrom(
+                        elevation: 8,
+                        shadowColor: Theme.of(context)
+                            .colorScheme
+                            .primary
+                            .withValues(alpha: 0.5),
+                        backgroundColor:
+                            Theme.of(context).colorScheme.primary,
+                        foregroundColor:
+                            Theme.of(context).colorScheme.onPrimary,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 40, vertical: 16),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(30),
                         ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (_isCompleting) ...[
-                              SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  valueColor: AlwaysStoppedAnimation<Color>(
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (_isCompleting) ...[
+                            SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                valueColor: AlwaysStoppedAnimation<Color>(
+                                  Theme.of(context).colorScheme.onPrimary,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Text(
+                              'Setting up...',
+                              style: AppTextStyles.button.copyWith(
+                                color:
                                     Theme.of(context).colorScheme.onPrimary,
-                                  ),
-                                ),
                               ),
-                              const SizedBox(width: 10),
-                              Text(
-                                'Setting up...',
-                                style: AppTextStyles.button.copyWith(
-                                  color:
-                                      Theme.of(context).colorScheme.onPrimary,
-                                ),
+                            ),
+                          ] else ...[
+                            Text(
+                              _currentPage == _pageCount - 1
+                                  ? "Let's go!"
+                                  : _currentPage == 2 && !_hasIncome
+                                      ? 'Skip'
+                                      : 'Continue',
+                              style: AppTextStyles.button.copyWith(
+                                color:
+                                    Theme.of(context).colorScheme.onPrimary,
                               ),
-                            ] else ...[
-                              Text(
-                                _currentPage == _pageCount - 1
-                                    ? "Let's go!"
-                                    : 'Continue',
-                                style: AppTextStyles.button.copyWith(
-                                  color:
-                                      Theme.of(context).colorScheme.onPrimary,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Icon(
-                                _currentPage == _pageCount - 1
-                                    ? Icons.rocket_launch_rounded
-                                    : Icons.arrow_forward,
-                                size: 20,
-                              ),
-                            ],
+                            ),
+                            const SizedBox(width: 8),
+                            Icon(
+                              _currentPage == _pageCount - 1
+                                  ? Icons.rocket_launch_rounded
+                                  : Icons.arrow_forward,
+                              size: 20,
+                            ),
                           ],
-                        ),
+                        ],
                       ),
                     ),
                   ],
@@ -667,6 +686,13 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                 _buildFeature(Icons.pie_chart, 'Visual spending insights'),
                 const SizedBox(height: 10),
                 _buildFeature(Icons.savings, 'Achieve savings goals'),
+                const SizedBox(height: 16),
+                TextButton.icon(
+                  onPressed: () => Navigator.pushNamed(
+                      context, CloudSyncScreen.routeName),
+                  icon: const Icon(Icons.cloud_sync_outlined),
+                  label: const Text('Already use Coinly? Sign in to sync'),
+                ),
               ],
             ),
           ),
@@ -769,7 +795,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                   itemCount: _filteredCurrencies.length,
                   itemBuilder: (context, index) {
                     final currency = _filteredCurrencies[index];
-                    final isSelected = _selectedCurrency == currency['code'];
+                    final isSelected = _currency == currency;
                     return AnimationConfiguration.staggeredList(
                       position: index,
                       duration: const Duration(milliseconds: 350),
@@ -823,13 +849,13 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                                 ),
                                 child: Center(
                                   child: Text(
-                                    currency['flag']!,
+                                    currency.flag,
                                     style: const TextStyle(fontSize: 26),
                                   ),
                                 ),
                               ),
                               title: Text(
-                                '${currency['code']}  ·  ${currency['symbol']}',
+                                '${currency.code}  ·  ${currency.symbol}',
                                 style: const TextStyle(
                                   color: Colors.white,
                                   fontWeight: FontWeight.bold,
@@ -837,7 +863,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                                 ),
                               ),
                               subtitle: Text(
-                                currency['name']!,
+                                currency.name,
                                 style: TextStyle(
                                   color: Colors.white.withValues(alpha: 0.6),
                                   fontSize: 14,
@@ -867,6 +893,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   Widget _buildIncomePage() {
     final income = _income;
     final perDay = income / 30;
+    final accountProvider = context.watch<AccountProvider>();
 
     return FadeTransition(
       opacity: _fadeAnimation,
@@ -895,7 +922,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
             const SizedBox(height: 24),
             CalculatorTextFormField(
               controller: _incomeController,
-              currencySymbol: _selectedCurrencySymbol,
+              currencySymbol: _currency.symbol,
             ),
             const SizedBox(height: 12),
             // Live feedback: nudge until valid, fun fact once entered.
@@ -914,7 +941,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: Text(
-                        '✨ That\'s about ${UtilityFunction.formatMoney(perDay, symbol: _selectedCurrencySymbol, currencyCode: _selectedCurrency)} a day to work with',
+                        '✨ That\'s about ${UtilityFunction.formatMoney(perDay, symbol: _currency.symbol, currencyCode: _currency.code)} a day to work with',
                         style: TextStyle(
                           color: Theme.of(context).colorScheme.primary,
                           fontSize: 14,
@@ -926,7 +953,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                       key: const ValueKey('income_hint'),
                       padding: const EdgeInsets.only(left: 4),
                       child: Text(
-                        'Tap the field above to enter your income',
+                        'Optional. Used to suggest a monthly budget.',
                         style: TextStyle(
                           color: Colors.white.withValues(alpha: 0.45),
                           fontSize: 13,
@@ -934,70 +961,50 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                       ),
                     ),
             ),
-            const SizedBox(height: 24),
-            Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.05),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
+            if (_hasIncome) ...[
+              const SizedBox(height: 24),
+              Text(
+                'Paid into',
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.7),
+                  fontSize: 14,
+                ),
               ),
-              child: Row(
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: _recurIncome
-                          ? Theme.of(context).colorScheme.primary
-                          : Colors.white.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(12),
+                  for (final a
+                      in accountProvider.accounts.where((a) => !a.isLiability))
+                    ChoiceChip(
+                      label: Text(a.name),
+                      selected: a == _incomeAccount(accountProvider),
+                      onSelected: (_) =>
+                          setState(() => _incomeAccountId = a.id),
                     ),
-                    child: const Icon(
-                      Icons.repeat,
-                      color: Colors.white,
-                      size: 24,
-                    ),
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Auto-add monthly',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        Text(
-                          'Automatically add income each month',
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.6),
-                            fontSize: 14,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Switch(
-                    value: _recurIncome,
-                    onChanged: (val) {
-                      HapticFeedback.selectionClick();
-                      setState(() {
-                        _recurIncome = val;
-                      });
-                    },
-                    activeColor: Theme.of(context).colorScheme.primary,
-                  ),
                 ],
               ),
-            ),
+              const SizedBox(height: 16),
+              _buildSwitchCard(
+                icon: Icons.add_card,
+                title: 'Add this month\'s income',
+                subtitle: 'Shows what you have left to spend',
+                value: _addThisMonth,
+                onChanged: (val) => setState(() => _addThisMonth = val),
+              ),
+              const SizedBox(height: 12),
+              _buildSwitchCard(
+                icon: Icons.repeat,
+                title: 'Add it every month',
+                subtitle: 'Change or stop it in Settings > Recurring',
+                value: _recurIncome,
+                onChanged: (val) => setState(() => _recurIncome = val),
+              ),
+            ],
 
             // Income Day Selector (shown when recurring is enabled)
-            if (_recurIncome) ...[
-              const SizedBox(height: 24),
+            if (_hasIncome && _recurIncome) ...[
+              const SizedBox(height: 12),
               Container(
                 padding: const EdgeInsets.all(20),
                 decoration: BoxDecoration(
@@ -1089,6 +1096,48 @@ class _OnboardingScreenState extends State<OnboardingScreen>
             const SizedBox(height: 40),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildSwitchCard({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) {
+    final primary = Theme.of(context).colorScheme.primary;
+    return Material(
+      color: Colors.white.withValues(alpha: 0.05),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: SwitchListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        secondary: Icon(icon, color: value ? primary : Colors.white),
+        title: Text(
+          title,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        subtitle: Text(
+          subtitle,
+          style: TextStyle(
+            color: Colors.white.withValues(alpha: 0.6),
+            fontSize: 14,
+          ),
+        ),
+        value: value,
+        onChanged: (val) {
+          HapticFeedback.selectionClick();
+          onChanged(val);
+        },
       ),
     );
   }
@@ -1274,11 +1323,13 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     final income = _income;
     final savingsAmount = income * (_savingsPercentage / 100);
     final budgetAmount = income - savingsAmount;
+    final incomeDate = _incomeDate;
+    final incomeAccount = _incomeAccount(context.watch<AccountProvider>());
 
     String money(double v) => UtilityFunction.formatMoney(
           v,
-          symbol: _selectedCurrencySymbol,
-          currencyCode: _selectedCurrency,
+          symbol: _currency.symbol,
+          currencyCode: _currency.code,
         );
 
     return FadeTransition(
@@ -1379,28 +1430,32 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                         _buildPlanRow(
                           '💱',
                           'Currency',
-                          '$_selectedCurrency ($_selectedCurrencySymbol)',
+                          '${_currency.code} (${_currency.symbol})',
                         ),
-                        const SizedBox(height: 12),
-                        _buildPlanRow('💰', 'Monthly income', money(income)),
-                        const SizedBox(height: 12),
-                        _buildPlanRow(
-                          '🎯',
-                          'Savings goal',
-                          '${_savingsPercentage.toInt()}%  ·  ${money(savingsAmount)}',
-                        ),
-                        const SizedBox(height: 12),
-                        _buildPlanRow(
-                          '🛍️',
-                          'Spending budget',
-                          money(budgetAmount),
-                        ),
-                        if (_recurIncome) ...[
+                        if (_hasIncome) ...[
+                          const SizedBox(height: 12),
+                          _buildPlanRow('💰', 'Monthly income', money(income)),
+                          if (incomeDate != null) ...[
+                            const SizedBox(height: 12),
+                            _buildPlanRow(
+                              '🏦',
+                              'Added to ${incomeAccount?.name ?? 'your account'}',
+                              _recurIncome
+                                  ? 'Monthly from ${DateFormat.MMMd().format(incomeDate)}'
+                                  : 'Today',
+                            ),
+                          ],
                           const SizedBox(height: 12),
                           _buildPlanRow(
-                            '🔁',
-                            'Income auto-added',
-                            'Day $_selectedIncomeDay of each month',
+                            '🎯',
+                            'Savings goal',
+                            '${_savingsPercentage.toInt()}%  ·  ${money(savingsAmount)}',
+                          ),
+                          const SizedBox(height: 12),
+                          _buildPlanRow(
+                            '🛍️',
+                            'Spending budget',
+                            money(budgetAmount),
                           ),
                         ],
                       ],
@@ -1409,7 +1464,9 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                 ),
                 const SizedBox(height: 24),
                 Text(
-                  'You can change any of this later in Settings',
+                  _hasIncome
+                      ? 'You can change any of this later in Settings'
+                      : 'Add income with the + button, or set a budget in the Budget tab, whenever you like',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 13,
@@ -1437,20 +1494,28 @@ class _OnboardingScreenState extends State<OnboardingScreen>
           Text(emoji, style: const TextStyle(fontSize: 24)),
           const SizedBox(width: 14),
           Expanded(
-            child: Text(
-              label,
-              style: TextStyle(
-                color: Colors.white.withValues(alpha: 0.7),
-                fontSize: 15,
-              ),
-            ),
-          ),
-          Text(
-            value,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 16,
-              fontWeight: FontWeight.bold,
+            // The value drops below a long label instead of overflowing.
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 12,
+              children: [
+                Text(
+                  label,
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.7),
+                    fontSize: 15,
+                  ),
+                ),
+                Text(
+                  value,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -1497,8 +1562,8 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                   builder: (context, value, _) => Text(
                     UtilityFunction.formatMoney(
                       value,
-                      symbol: _selectedCurrencySymbol,
-                      currencyCode: _selectedCurrency,
+                      symbol: _currency.symbol,
+                      currencyCode: _currency.code,
                       showDecimals: true,
                     ),
                     style: const TextStyle(

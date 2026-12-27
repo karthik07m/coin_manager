@@ -254,10 +254,13 @@ class BalanceCard extends StatelessWidget {
             : Icons.trending_up;
 
     final String changeText = noChange
-        ? 'Same as last month'
-        : isDecrease
-            ? 'Down from last month'
-            : 'Up from last month';
+        ? 'Same spending'
+        : '${UtilityFunction.addCommaWithSign(change.abs(), currencySymbol: currencySymbol)} '
+            '${isDecrease ? 'less' : 'more'} spent';
+
+    // The month in progress is compared with a finished one; say so.
+    final previousMonth = DateFormat('MMMM')
+        .format(DateTime(selectedMonth.year, selectedMonth.month - 1));
 
     return Container(
       padding: const EdgeInsets.all(AppDimensions.spacing12),
@@ -292,7 +295,9 @@ class BalanceCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'vs Last Month',
+                  _isCurrentMonth
+                      ? 'vs all of $previousMonth'
+                      : 'vs $previousMonth',
                   style: AppTextStyles.caption.copyWith(
                     color: context.textSecondary,
                     fontSize: 11,
@@ -311,43 +316,23 @@ class BalanceCard extends StatelessWidget {
             ),
           ),
 
-          // Percentage and amount
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              if (!noChange)
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      isDecrease ? Icons.arrow_downward : Icons.arrow_upward,
-                      size: 12,
-                      color: changeColor,
-                    ),
-                    const SizedBox(width: 2),
-                    Text(
-                      '${percentChange.abs().toStringAsFixed(1)}%',
-                      style: AppTextStyles.bodyMedium.copyWith(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 14,
-                        color: changeColor,
-                      ),
-                    ),
-                  ],
-                ),
-              const SizedBox(height: 2),
-              Text(
-                UtilityFunction.addCommaWithSign(
-                  change.abs(),
-                  currencySymbol: currencySymbol,
-                ),
-                style: AppTextStyles.caption.copyWith(
-                  color: context.textSecondary,
-                  fontSize: 11,
-                ),
+          if (!noChange) ...[
+            const SizedBox(width: 8),
+            Icon(
+              isDecrease ? Icons.arrow_downward : Icons.arrow_upward,
+              size: 12,
+              color: changeColor,
+            ),
+            const SizedBox(width: 2),
+            Text(
+              '${percentChange.abs().toStringAsFixed(1)}%',
+              style: AppTextStyles.bodyMedium.copyWith(
+                fontWeight: FontWeight.bold,
+                fontSize: 14,
+                color: changeColor,
               ),
-            ],
-          ),
+            ),
+          ],
         ],
       ),
     );
@@ -404,10 +389,12 @@ class _MonthPickerDialogState extends State<_MonthPickerDialog> {
               children: [
                 IconButton(
                   tooltip: 'Previous year',
-                  onPressed: () => setState(() {
-                    _viewingDate =
-                        DateTime(_viewingDate.year - 1, _viewingDate.month);
-                  }),
+                  onPressed: _viewingDate.year <= firstCalendarYear
+                      ? null
+                      : () => setState(() {
+                            _viewingDate = DateTime(
+                                _viewingDate.year - 1, _viewingDate.month);
+                          }),
                   icon: const Icon(Icons.chevron_left),
                 ),
                 Text('${_viewingDate.year}',
@@ -416,10 +403,12 @@ class _MonthPickerDialogState extends State<_MonthPickerDialog> {
                         color: context.textPrimary)),
                 IconButton(
                   tooltip: 'Next year',
-                  onPressed: () => setState(() {
-                    _viewingDate =
-                        DateTime(_viewingDate.year + 1, _viewingDate.month);
-                  }),
+                  onPressed: _viewingDate.year >= lastCalendarYear
+                      ? null
+                      : () => setState(() {
+                            _viewingDate = DateTime(
+                                _viewingDate.year + 1, _viewingDate.month);
+                          }),
                   icon: const Icon(Icons.chevron_right),
                 ),
               ],
@@ -445,34 +434,48 @@ class _MonthPickerDialogState extends State<_MonthPickerDialog> {
                   final isSelected = month.month == widget.initialDate.month &&
                       month.year == widget.initialDate.year;
 
-                  return InkWell(
+                  final now = DateTime.now();
+                  final isThisMonth =
+                      month.month == now.month && month.year == now.year;
+
+                  return Semantics(
+                    button: true,
+                    selected: isSelected,
+                    label: DateFormat('MMMM yyyy').format(month),
+                    excludeSemantics: true,
                     onTap: () => widget.onMonthSelected(month),
-                    borderRadius:
-                        BorderRadius.circular(AppDimensions.radiusMedium),
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: isSelected
-                            ? context.appAccent
-                            : context.appBackground,
-                        borderRadius:
-                            BorderRadius.circular(AppDimensions.radiusMedium),
-                        border: isSelected
-                            ? null
-                            : Border.all(
-                                color: context.appBorder,
-                                width: 1,
-                              ),
-                      ),
-                      child: Center(
-                        child: Text(
-                          DateFormat('MMM').format(month),
-                          style: AppTextStyles.bodyMedium.copyWith(
-                            color: isSelected
-                                ? Theme.of(context).colorScheme.onPrimary
-                                : context.textSecondary,
-                            fontWeight: isSelected
-                                ? FontWeight.bold
-                                : FontWeight.normal,
+                    child: InkWell(
+                      onTap: () => widget.onMonthSelected(month),
+                      borderRadius:
+                          BorderRadius.circular(AppDimensions.radiusMedium),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: isSelected
+                              ? context.appAccent
+                              : context.appBackground,
+                          borderRadius:
+                              BorderRadius.circular(AppDimensions.radiusMedium),
+                          border: isSelected
+                              ? null
+                              : Border.all(
+                                  // Marks the way back to the current month.
+                                  color: isThisMonth
+                                      ? context.appAccent
+                                      : context.appBorder,
+                                  width: isThisMonth ? 2 : 1,
+                                ),
+                        ),
+                        child: Center(
+                          child: Text(
+                            DateFormat('MMM').format(month),
+                            style: AppTextStyles.bodyMedium.copyWith(
+                              color: isSelected
+                                  ? Theme.of(context).colorScheme.onPrimary
+                                  : context.textSecondary,
+                              fontWeight: isSelected
+                                  ? FontWeight.bold
+                                  : FontWeight.normal,
+                            ),
                           ),
                         ),
                       ),

@@ -36,6 +36,7 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   DateTime _selectedMonth = DateTime.now();
+  bool _wasVisible = true; // initState does the first load
 
   @override
   void initState() {
@@ -55,6 +56,17 @@ class _HomePageState extends State<HomePage> {
           Provider.of<SettingsProvider>(context, listen: false).currencyCode);
       _fetchData(context, _selectedMonth);
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Every screen loads its own month into the one shared transaction list,
+    // so take this month back whenever Home reappears. TickerMode is off
+    // while another tab or a full-screen page covers it.
+    final visible = TickerMode.of(context);
+    if (visible && !_wasVisible) _fetchData(context, _selectedMonth);
+    _wasVisible = visible;
   }
 
   Future<void> _fetchData(BuildContext context, DateTime month) async {
@@ -395,9 +407,7 @@ class _HomePageState extends State<HomePage> {
               borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
               border: context.cardBorder,
             ),
-            child: RecentTransactionsWidget(
-              onTabSelected: widget.onTabSelected,
-            ),
+            child: RecentTransactionsWidget(month: _selectedMonth),
           ),
 
         const SizedBox(height: 80),

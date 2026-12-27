@@ -1,3 +1,4 @@
+import 'screens/cloud_sync_screen.dart';
 import 'package:coin_manager/utilities/constants.dart';
 import 'package:coin_manager/utilities/responsive.dart';
 import 'package:flutter/foundation.dart'
@@ -9,6 +10,8 @@ import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
+import 'package:sqflite/sqflite.dart' show databaseFactory;
+import 'package:sqflite_common_ffi_web/sqflite_ffi_web.dart';
 import 'package:upgrader/upgrader.dart';
 
 import 'providers/category_provider.dart';
@@ -43,8 +46,10 @@ import 'screens/activity_history_screen.dart';
 import 'screens/recurring_manager_screen.dart';
 import 'utilities/page_transitions.dart';
 import 'widgets/app_lock_gate.dart';
+import 'widgets/cloud_sync_host.dart';
 
 import 'services/dev_api_server.dart';
+import 'services/cloud_sync_service.dart';
 import 'services/notification_service.dart';
 
 void main() async {
@@ -57,7 +62,19 @@ void main() async {
       await rootBundle.loadString('assets/fonts/Inter-OFL.txt'),
     );
   });
-  await NotificationService().init();
+  if (kIsWeb) {
+    // SQLite compiled to WebAssembly (web/sqlite3.wasm), stored in the
+    // browser's IndexedDB. Runs on the page: the shared-worker variant
+    // answered every open with null.
+    // ponytail: two open tabs each hold their own copy, so the last tab to
+    // write wins; switch to the shared worker if that ever matters.
+    databaseFactory = databaseFactoryFfiWebNoWebWorker;
+    // The web factory has no default folder; file names are just keys.
+    await databaseFactory.setDatabasesPath('/');
+    await CloudSyncService.completeWebRedirect();
+  } else {
+    await NotificationService().init();
+  }
   runApp(const MyApp());
 }
 
@@ -96,13 +113,8 @@ class MyApp extends StatelessWidget {
         ChangeNotifierProvider(
           create: (context) => SettingsProvider(),
         ),
-        // Loans are kept out of income/expense totals, so linking or unlinking
-        // one has to refresh them.
-        ChangeNotifierProxyProvider<TransactionProvider, DebtProvider>(
+        ChangeNotifierProvider(
           create: (context) => DebtProvider(),
-          update: (context, transactionProvider, debtProvider) =>
-              debtProvider!
-                ..onLinksChanged = transactionProvider.refreshLoanFlags,
         ),
         ChangeNotifierProvider(
           create: (context) => GoalProvider(),
@@ -515,7 +527,9 @@ class MyApp extends StatelessWidget {
       builder: (context, child) {
         DevApiServer.start(context); // no-op outside debug builds
         return ClampedTextScale(
-          child: AppLockGate(child: child ?? const SizedBox.shrink()),
+          child: CloudSyncHost(
+            child: AppLockGate(child: child ?? const SizedBox.shrink()),
+          ),
         );
       },
       // Only routes that need arguments live here; the table below covers
@@ -551,6 +565,7 @@ class MyApp extends StatelessWidget {
         BackupManagementScreen.routeName: (ctx) =>
             const BackupManagementScreen(),
         CloudBackupScreen.routeName: (ctx) => const CloudBackupScreen(),
+        CloudSyncScreen.routeName: (ctx) => const CloudSyncScreen(),
         DebtListScreen.routeName: (ctx) => const DebtListScreen(),
         DebtFormScreen.routeName: (ctx) => const DebtFormScreen(),
         DebtDetailScreen.routeName: (ctx) => const DebtDetailScreen(debtId: ''),

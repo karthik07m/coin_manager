@@ -89,6 +89,11 @@ class AiLocalParser {
     'where am i wasting',
     'what should i do',
     'help me budget',
+    'money going',
+    'money go',
+    'spending so high',
+    'spending so much',
+    'weekends',
   ];
 
   /// Month-over-month phrasings. Shared by the summary gate and the metric
@@ -237,6 +242,7 @@ class AiLocalParser {
     // so they need their own entry to the summary branch or they fall
     // through to the cloud.
     final asksSummary = _questionWords.any(text.contains) ||
+        _isBarePeriodQuestion(text) ||
         _habitWords.any(text.contains) ||
         _compareWords.any(text.contains);
     if (asksSummary && !isEntry) {
@@ -244,6 +250,17 @@ class AiLocalParser {
     }
 
     return _parseAddTransaction(text, categories, accounts);
+  }
+
+  /// "spending last week", "expenses in october": a topic and a period, with
+  /// no question word and no amount to log.
+  bool _isBarePeriodQuestion(String text) {
+    if (!RegExp(r'^(my )?(spending|expenses?|income)\b').hasMatch(text)) {
+      return false;
+    }
+    final period = _matchPeriod(text);
+    return period != null &&
+        _parseAmount(text.replaceAll(period.token, ' ')) == null;
   }
 
   /// Help, greetings and undo — one-word commands that need no data.
@@ -271,8 +288,8 @@ class AiLocalParser {
       return const AiIntent(
         type: AiIntentType.unsupported,
         confidence: 1,
-        message: 'Nothing is waiting on a yes or no right now. Log something '
-            'like "coffee 150", or ask me how your month is going.',
+        message: 'Nothing is waiting on a yes or no right now. Say "help" to '
+            'see what I can do.',
       );
     }
     if (greetings.contains(bare)) {
@@ -334,7 +351,7 @@ class AiLocalParser {
       if (amount == null) {
         return AiIntent.unsupported(
           "✋ I can only change the amount for now — try \"change that to 250\". "
-          'For anything else, open the transaction on the Transactions tab.',
+          'For anything else, open the transaction in the List tab.',
         );
       }
       return edit(AiEditRequest(
@@ -388,8 +405,30 @@ class AiLocalParser {
     if (RegExp(r'\b(remind me|reminder|notify me|alert me)\b').hasMatch(text)) {
       return AiIntent.unsupported(
         "✋ I can't set reminders. Adding the payment as a recurring "
-        'transaction gets you a heads-up instead — try "rent 25000 every '
-        'month".',
+        'transaction gets you a heads-up instead: put "every month" at the '
+        'end when you log it.',
+      );
+    }
+
+    // Loans live in Debts. "lent sam 100" used to be drafted as a Food
+    // expense, and "how much do I owe" got the month's spending.
+    if (RegExp(r'\b(i owe|owes me|lent|borrowed)\b').hasMatch(text)) {
+      return AiIntent.unsupported(
+        "✋ I can't track loans from this chat yet. Add and check money you "
+        'owe or are owed in Debt Tracker on the Home tab. For card balances, ask '
+        '"what\'s my net worth?".',
+      );
+    }
+
+    // Two payments in one message became one draft with the larger amount,
+    // and the other was lost.
+    const each = r'(?:\d[\d,.]*k? (?:on|for) [a-z ]+?|[a-z][a-z ]*? \d[\d,.]*k?)';
+    if (!text.contains('?') &&
+        RegExp('^(?:i )?(?:spent |paid |add |log )?$each(?: and |, | & )$each\$')
+            .hasMatch(text.replaceAll(_currencyTokens, ''))) {
+      return AiIntent.unsupported(
+        '✋ That looks like more than one payment. Send them one at a time so '
+        'each gets its own amount.',
       );
     }
 
@@ -514,7 +553,7 @@ class AiLocalParser {
       // net-balance metric, which answers with money already spent — a
       // different question wearing the same words.
       'will i have left', 'left at the end', 'left for the rest',
-      'rest of the month'];
+      'rest of the month', 'overspend'];
     const cues = ['how', 'left', 'remaining', 'over', 'status', 'am i',
       'much', 'doing', '?'];
     final asksBudget = text.contains('budget') && cues.any(text.contains);
@@ -551,8 +590,12 @@ class AiLocalParser {
         accountQuery: AiAccountQuery(accountId: named.id),
       );
     }
+    // "How much money do I have" is about accounts; with "left" it is about
+    // this month, which the summary answers.
+    final asksTotal = RegExp(r'\bdo i have\b(?! left)').hasMatch(text) &&
+        !text.contains('left');
     if (asksBalance &&
-        (text.contains('account') || text.contains('all my'))) {
+        (text.contains('account') || text.contains('all my') || asksTotal)) {
       return const AiIntent(
         type: AiIntentType.accountQuery,
         confidence: 0.85,
@@ -664,6 +707,7 @@ class AiLocalParser {
 
     AiSummaryMetric metric;
     int? categoryId;
+    final isDue = RegExp(r'upcoming|recurring|coming up|\bdue\b').hasMatch(text);
 
     // Checked before the plain spending metrics: "spending habits" and
     // "spending pattern" both contain "spend", so a later branch would
@@ -673,13 +717,12 @@ class AiLocalParser {
       metric = AiSummaryMetric.monthComparison;
     } else if (_habitWords.any(text.contains)) {
       metric = AiSummaryMetric.spendingHabits;
-    } else if (text.contains('upcoming') ||
-        text.contains('recurring') ||
+    } else if (isDue ||
         text.contains('subscription') ||
         text.contains('bills')) {
       // "how much do I pay for subscriptions" is about the user's own
       // Subscriptions category, not what is still due this month.
-      final named = text.contains('upcoming') || text.contains('recurring')
+      final named = isDue
           ? null
           : _matchCategoryByName(text,
               categories.where((c) => c.id != null && c.isExpense).toList());
@@ -783,7 +826,9 @@ class AiLocalParser {
       return null;
     }
 
-    final isIncome = _incomeWords.any(text.contains);
+    // "got 200 from mom" is money in; "got coffee 5" is not.
+    final isIncome = _incomeWords.any(text.contains) ||
+        RegExp(r'\bgave me\b|\bgot \S*\d\S*(?: \w+)? from\b').hasMatch(text);
     final hasVerb = isIncome || _expenseVerbs.any(text.contains);
     final wordCount = text.split(RegExp(r'\s+')).length;
     // Without a verb, only accept short "coffee 200" style messages —
@@ -870,7 +915,7 @@ class AiLocalParser {
     if (named != null) return named;
 
     for (final (triggers, kinds) in _categoryHints) {
-      if (!triggers.any(text.contains)) continue;
+      if (!triggers.any((t) => _mentions(text, t))) continue;
       for (final kind in kinds) {
         for (final category in pool) {
           if (category.name.toLowerCase().contains(kind)) return category;
@@ -894,6 +939,12 @@ class AiLocalParser {
     return best;
   }
 
+  /// Whether [text] uses [trigger] as a word. Short ones must match whole,
+  /// or "hola" is an Ola cab and "steam" is tea.
+  static bool _mentions(String text, String trigger) =>
+      RegExp('\\b$trigger${trigger.length <= 4 ? r'(?:e?s)?\b' : ''}')
+          .hasMatch(text);
+
   /// The merchant or everyday word in the message that only *hints* at a
   /// category — "swiggy", "coffee", "netflix". Returned so a question about
   /// one can be answered about that word rather than about the whole
@@ -901,7 +952,7 @@ class AiLocalParser {
   String? _matchCategoryHint(String text) {
     for (final (triggers, _) in _categoryHints) {
       for (final trigger in triggers) {
-        if (text.contains(trigger)) return trigger;
+        if (_mentions(text, trigger)) return trigger;
       }
     }
     return null;
@@ -936,7 +987,7 @@ class AiLocalParser {
     const noiseWords = [
       'add', 'log', 'new', 'an', 'a', 'my', 'i', 'me', 'spent', 'paid',
       'bought', 'purchased', 'purchase', 'expense', 'income', 'earned',
-      'received', 'got', 'for', 'on', 'of', 'at', 'in', 'from', 'to', 'via',
+      'received', 'got', 'gave', 'for', 'on', 'of', 'at', 'in', 'from', 'to', 'via',
       'using', 'with', 'by', 'the', 'rs', 'rs.', 'inr', 'usd', 'dollars',
       'rupees', 'bucks', 'today', 'yesterday', 'tomorrow', 'every', 'month',
       'monthly', 'account', 'card', 'and', 'worth', 'just', 'some',
@@ -1077,6 +1128,20 @@ class AiLocalParser {
       final y = today.subtract(const Duration(days: 1));
       return (start: y, end: y, token: 'yesterday');
     }
+    // Before "this week", which "this weekend" contains.
+    final weekend = RegExp(r'\b(this|last) weekend\b').firstMatch(text);
+    if (weekend != null) {
+      var sat = DateTime(
+          today.year, today.month, today.day - (today.weekday + 1) % 7);
+      if (weekend.group(1) == 'last' && today.weekday >= 6) {
+        sat = DateTime(sat.year, sat.month, sat.day - 7);
+      }
+      return (
+        start: sat,
+        end: DateTime(sat.year, sat.month, sat.day + 1),
+        token: weekend.group(0)!,
+      );
+    }
     if (text.contains('this week')) {
       return (start: thisWeekStart, end: today, token: 'this week');
     }
@@ -1116,6 +1181,25 @@ class AiLocalParser {
         end: today,
         token: lastDays.group(0)!,
       );
+    }
+    // Missing these answered "last 3 months" with this month's total.
+    final lastMany =
+        RegExp(r'(?:last|past) (\d+) (weeks|months)').firstMatch(text);
+    if (lastMany != null) {
+      final n = int.parse(lastMany.group(1)!);
+      final weeks = lastMany.group(2) == 'weeks';
+      return (
+        start: DateTime(today.year, today.month - (weeks ? 0 : n),
+            today.day + 1 - (weeks ? 7 * n : 0)),
+        end: today,
+        token: lastMany.group(0)!,
+      );
+    }
+    // "last friday", "3 days ago", "on the 5th": the same single days that
+    // logging understands. A bare "friday" is left alone ("black friday").
+    final single = _parseTransactionDate(text);
+    if (RegExp(r'^(?:last|on|this) |ago$').hasMatch(single.token)) {
+      return (start: single.date, end: single.date, token: single.token);
     }
     // "in january" / "for aug" — a named month this year (or last, if it
     // hasn't happened yet).

@@ -27,9 +27,11 @@ class BudgetProjection {
     required List<Transaction> upcomingRecurring,
     required DateTime selectedMonth,
     required double totalBudget,
+    double Function(Transaction)? amountOf, // Base-currency amount.
     DateTime? now, // Injectable clock so tests are deterministic.
   }) {
     now ??= DateTime.now();
+    double amount(Transaction t) => amountOf?.call(t) ?? t.amount;
     final firstOfCurrent = DateTime(now.year, now.month, 1);
     final firstOfSelected =
         DateTime(selectedMonth.year, selectedMonth.month, 1);
@@ -39,7 +41,7 @@ class BudgetProjection {
         DateTime(selectedMonth.year, selectedMonth.month + 1, 0).day;
 
     final totalSpent =
-        monthExpensesToDate.fold(0.0, (sum, t) => sum + t.amount);
+        monthExpensesToDate.fold(0.0, (sum, t) => sum + amount(t));
 
     if (isPastMonth) {
       return BudgetProjection(
@@ -71,8 +73,8 @@ class BudgetProjection {
     double variableSpent = 0;
     for (final t in monthExpensesToDate) {
       if (t.isRecurring) continue;
-      if (t.amount >= largeOneTimeThreshold) continue;
-      variableSpent += t.amount;
+      if (amount(t) >= largeOneTimeThreshold) continue;
+      variableSpent += amount(t);
     }
     final variableDailyAverage = variableSpent / daysElapsed;
 
@@ -81,9 +83,9 @@ class BudgetProjection {
         DateTime(selectedMonth.year, selectedMonth.month + 1, 0, 23, 59, 59);
     double upcomingFixed = 0;
     for (final t in upcomingRecurring) {
-      if (!t.isExpense) continue;
+      if (!t.isExpense || t.excludedFromTotals) continue;
       if (t.date.isAfter(endOfMonth)) continue;
-      upcomingFixed += t.amount;
+      upcomingFixed += amount(t);
     }
 
     return BudgetProjection(

@@ -1,3 +1,4 @@
+import '../utilities/id_generator.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart';
 
@@ -186,6 +187,7 @@ class DBHelper {
     return await db.insert(
       'categories',
       {
+        'id': newIntId(),
         'name': name,
         'icon': icon,
         'isExpense': isExpense ? 1 : 0,

@@ -262,27 +262,27 @@ class AccountProvider extends ChangeNotifier {
 
   /// Net worth at the end of each of the last [months] months (oldest first),
   /// reconstructed from transaction history. The final point matches the live
-  /// net worth exactly (it counts all transactions, like the header does).
+  /// net worth exactly.
   Future<List<NetWorthPoint>> netWorthTrend({int months = 6}) async {
     final now = DateTime.now();
     final points = <NetWorthPoint>[];
     for (int i = months - 1; i >= 0; i--) {
       final monthStart = DateTime(now.year, now.month - i, 1);
       final isCurrent = i == 0;
-      // For past months use the end-of-month cutoff; for the current month
-      // count everything so the last point equals the displayed net worth.
-      final cutoff = isCurrent
-          ? DateTime(9999)
-          : DateTime(monthStart.year, monthStart.month + 1, 1);
+      // Past months stop at their last moment: the 1st at midnight is already
+      // next month's rent. The current month stops today like the displayed
+      // net worth, since next month's salary and bills are already stored.
+      final cutoff = DateTime(monthStart.year, monthStart.month + 1, 1)
+          .subtract(const Duration(milliseconds: 1));
       double assets = 0.0;
       double liabilities = 0.0;
       for (final account in _accounts) {
         if (account.id == null) continue;
-        final bal = await _dbHelper.calculateAccountBalanceAsOf(
-          account.id!,
-          cutoff,
-          isLiability: account.isLiability,
-        );
+        final bal = isCurrent
+            ? await _dbHelper.calculateAccountBalance(account.id!,
+                isLiability: account.isLiability)
+            : await _dbHelper.calculateAccountBalanceAsOf(account.id!, cutoff,
+                isLiability: account.isLiability);
         // Convert to base currency (uses current rates as an approximation
         // for historical points — we don't store historical FX).
         final inBase = _toBase(bal, account.currency);

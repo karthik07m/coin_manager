@@ -54,7 +54,9 @@ class _Budgets extends MonthlyBudgetProvider {
   @override
   double getBudget(String categoryName, String month) => 500;
   @override
-  Future<double> fetchTotalBudget(String month) async => 2500;
+  Future<MonthBudgetSnapshot> monthBudget(String month) async =>
+      MonthBudgetSnapshot(
+          monthKey: month, totalBudget: 2500, categoryBudgets: const {});
 }
 
 class _BudgetTransactions extends TransactionProvider {
@@ -66,9 +68,9 @@ class _BudgetTransactions extends TransactionProvider {
       DateTime? totalsStartDate,
       DateTime? totalsEndDate}) async {}
   @override
-  Future<double> getExpenseTotalForRange(
+  Future<List<Transaction>> getExpensesForRange(
           {required DateTime startDate, required DateTime endDate}) async =>
-      100;
+      const [];
 }
 
 void main() {

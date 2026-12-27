@@ -33,7 +33,6 @@ class _TransactionListState extends State<TransactionList> {
   // guessing a fixed per-item pixel width.
   late List<GlobalKey> _monthItemKeys;
   int? _selectedCategoryFilter;
-  bool _initialized = false;
   bool _wasVisible = false;
   bool _isJumpingToMonth = false;
   VoidCallback? _pendingSettleListener;
@@ -63,14 +62,6 @@ class _TransactionListState extends State<TransactionList> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // Load transactions once after the widget is inserted into the tree.
-    // Previously this happened inside build() which violates Flutter best
-    // practices (side-effects must not occur during widget construction).
-    if (!_initialized) {
-      _initialized = true;
-      _loadTransactions();
-    }
-
     // This screen is built inside the menu's IndexedStack while hidden, so the
     // initState centering runs before the tab is ever shown. The menu wraps
     // each tab in a TickerMode(enabled: isSelected); reading it here makes this
@@ -78,6 +69,9 @@ class _TransactionListState extends State<TransactionList> {
     // the current month exactly when the user lands on it.
     final visible = TickerMode.of(context);
     if (visible && !_wasVisible) {
+      // Other screens share the transaction list and may have loaded another
+      // month into it while this one was hidden.
+      _loadTransactions();
       final index = _months.indexWhere((m) =>
           m.year == _selectedDate.year && m.month == _selectedDate.month);
       WidgetsBinding.instance

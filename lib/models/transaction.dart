@@ -37,13 +37,10 @@ class Transaction {
   /// True when this transaction moves money between two accounts.
   bool get isTransfer => transferAccountId != null;
 
-  /// True for a loan or repayment booked through the Debt Tracker. Not stored:
-  /// derived from the debt links whenever rows are read.
-  bool isLoan = false;
-
-  /// Moves money without being earned or spent. Still counts toward account
-  /// balances, but not income, expense, category or budget totals.
-  bool get excludedFromTotals => isTransfer || isLoan;
+  /// Transfers count toward account balances, but not income, expense,
+  /// category or budget totals. Loans and repayments do count: money lent or
+  /// repaid is an expense of its month, money borrowed or collected an income.
+  bool get excludedFromTotals => isTransfer;
 
   factory Transaction.createNew(
       {required String id,

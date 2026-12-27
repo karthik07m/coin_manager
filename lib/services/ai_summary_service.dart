@@ -95,10 +95,14 @@ class AiSummaryService {
             .where((transaction) => transaction.isExpense)
             .fold(0.0, (sum, t) => sum + _amt(t));
         final net = income - expenses;
-        final emoji = net >= 0 ? '📈' : '📉';
-        return '$emoji Your net balance was ${net >= 0 ? '+' : '-'}${_money(net.abs(), currencySymbol, currencyCode)} ${_periodText(request)} '
-            '(income ${_money(income, currencySymbol, currencyCode)}, '
-            'expenses ${_money(expenses, currencySymbol, currencyCode)}).';
+        // "Net balance was +$1,547" read like an account balance.
+        String m(double v) => _money(v, currencySymbol, currencyCode);
+        final headline = net >= 0
+            ? '📈 ${m(net)} left over'
+            : '📉 You spent ${m(-net)} more than you earned';
+        return '$headline ${_periodText(request)}.\n\n'
+            '•  Money in: ${m(income)}\n'
+            '•  Money out: ${m(expenses)}';
       case AiSummaryMetric.categorySpending:
         return _categorySpending(
           transactions,
@@ -255,7 +259,12 @@ class AiSummaryService {
         .where((t) => t.isExpense && !t.excludedFromTotals)
         .fold(0.0, (sum, t) => sum + _amt(t));
     final last = matches.first;
-    final ago = now.difference(last.date).inDays;
+    // Calendar days, so 8 PM yesterday isn't "today" at breakfast. UTC keeps
+    // a daylight-saving change from shortening one.
+    final ago = DateTime.utc(now.year, now.month, now.day)
+        .difference(
+            DateTime.utc(last.date.year, last.date.month, last.date.day))
+        .inDays;
     final when = ago == 0
         ? 'today'
         : ago == 1
@@ -387,9 +396,13 @@ class AiSummaryService {
         final sign = e.value >= 0 ? '+' : '-';
         String why;
         if (p.isEmpty) {
-          why = 'new this month';
+          // "New this month" was wrong for a category last month only
+          // reached after this day of the month.
+          why = inProgress
+              ? 'none by this day in $prevName'
+              : 'none in $prevName';
         } else if (c.isEmpty) {
-          why = 'nothing this month';
+          why = inProgress ? 'none so far in $thisName' : 'none in $thisName';
         } else {
           // One purchase carrying most of the move is a different story
           // from spending more often.
@@ -612,10 +625,11 @@ class AiSummaryService {
       'Spending review ${_periodText(request)}',
       '',
       '**Overview**',
-      '• Spent ${m(total)} across ${expenses.length} transactions',
+      '• Spent ${m(total)} across ${expenses.length} '
+          'transaction${expenses.length == 1 ? '' : 's'}',
       if (discretionary.isNotEmpty)
-        '• Day-to-day: ${m(perDay)} a day, '
-            '${m(wantsTotal / discretionary.length)} per purchase',
+        '• Day-to-day: ${m(perDay)} a day'
+            '${discretionary.length > 1 ? ', ${m(wantsTotal / discretionary.length)} per purchase' : ''}',
     ];
 
     if (income > 0) {
@@ -630,12 +644,13 @@ class AiSummaryService {
     lines.addAll([
       '',
       '**Where it went**',
-      '• Essentials ${m(needsTotal)} ($needsPct%)',
-      '• Lifestyle ${m(wantsTotal)} ($wantsPct%)',
+      '• Essentials (bills, food, transport) ${m(needsTotal)} ($needsPct%)',
+      // Same name as the line above and the month comparison use.
+      '• Day-to-day (everything else) ${m(wantsTotal)} ($wantsPct%)',
       '• Largest: ${_categoryName(categories, topCategory.key)} '
           '${m(topCategory.value)} ($topCatPct%)',
       '• Most frequent: ${_categoryName(categories, mostFrequent.key)}, '
-          '${mostFrequent.value} times',
+          '${mostFrequent.value} time${mostFrequent.value == 1 ? '' : 's'}',
     ]);
 
     lines.addAll([
@@ -890,7 +905,7 @@ class AiSummaryService {
     lines.addAll(_folded([
       for (final transaction in sorted)
         '• ${transaction.title} — '
-            '${transaction.isExpense ? '-' : '+'}'
+            '${transaction.isExpense ? '' : '+'}'
             '${_money(_amt(transaction), currencySymbol, currencyCode)} '
             'on ${UtilityFunction.formatDate(transaction.date)}',
     ], 4));

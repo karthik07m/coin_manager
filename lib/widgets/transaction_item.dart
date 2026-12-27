@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../models/transaction.dart';
 import '../models/category.dart';
@@ -25,12 +26,17 @@ class TransactionItem extends StatefulWidget {
   final VoidCallback? onSelectToggle;
   final VoidCallback? onLongPress;
 
+  /// For rows without a date header above them (Home): shows the day instead
+  /// of the time, and names the account.
+  final bool standalone;
+
   const TransactionItem(this.transaction, this.category,
       {this.enableDel = false,
       this.selectionMode = false,
       this.selected = false,
       this.onSelectToggle,
       this.onLongPress,
+      this.standalone = false,
       super.key});
 
   @override
@@ -127,11 +133,26 @@ class _TransactionItemState extends State<TransactionItem> {
     );
   }
 
+  /// "Today", "Yesterday", "Dec 25", or with the year when it isn't this one.
+  Widget _buildDay() {
+    final date = widget.transaction.date;
+    final now = DateTime.now();
+    final text = DateUtils.isSameDay(date, now)
+        ? 'Today'
+        : DateUtils.isSameDay(date, DateTime(now.year, now.month, now.day - 1))
+            ? 'Yesterday'
+            : DateFormat(date.year == now.year ? 'MMM d' : 'MMM d, yyyy')
+                .format(date);
+    return Text(text, style: AppTextStyles.caption.copyWith(fontSize: 11));
+  }
+
   Widget _buildListTile(BuildContext context) {
     if (widget.transaction.isTransfer) {
       return _buildTransferTile(context);
     }
-    final isExpense = widget.category?.isExpense == true;
+    // From the transaction, not its category: once that was deleted, spending
+    // showed as green income.
+    final isExpense = widget.transaction.isExpense;
     final amountColor = isExpense ? AppColors.negative : AppColors.positive;
     // Neutral backing: the amount's colour already says income vs expense,
     // so tinting every icon red or green too was saying it twice.
@@ -149,6 +170,12 @@ class _TransactionItemState extends State<TransactionItem> {
     // money went to or came from so the row isn't mistaken for spending.
     final debtLink =
         context.watch<DebtProvider>().linkFor(widget.transaction.id);
+
+    final subtitle = [
+      if (widget.transaction.title.isNotEmpty)
+        widget.category?.name ?? 'Unknown Category',
+      if (widget.standalone && acct != null) acct.name,
+    ].join(' · ');
 
     return Padding(
       padding: const EdgeInsets.symmetric(
@@ -201,10 +228,10 @@ class _TransactionItemState extends State<TransactionItem> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                if (widget.transaction.title.isNotEmpty) ...[
+                if (subtitle.isNotEmpty) ...[
                   const SizedBox(height: 4),
                   Text(
-                    widget.category?.name ?? 'Unknown Category',
+                    subtitle,
                     style: AppTextStyles.bodySmall,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -258,20 +285,23 @@ class _TransactionItemState extends State<TransactionItem> {
                 },
               ),
               const SizedBox(height: 4),
-              Selector<SettingsProvider, bool>(
-                selector: (_, settings) => settings.use24HourFormat,
-                builder: (context, use24Hour, _) {
-                  return Text(
-                    UtilityFunction.formatTime(
-                      widget.transaction.date,
-                      use24Hour: use24Hour,
-                    ),
-                    style: AppTextStyles.caption.copyWith(
-                      fontSize: 10,
-                    ),
-                  );
-                },
-              ),
+              if (widget.standalone)
+                _buildDay()
+              else
+                Selector<SettingsProvider, bool>(
+                  selector: (_, settings) => settings.use24HourFormat,
+                  builder: (context, use24Hour, _) {
+                    return Text(
+                      UtilityFunction.formatTime(
+                        widget.transaction.date,
+                        use24Hour: use24Hour,
+                      ),
+                      style: AppTextStyles.caption.copyWith(
+                        fontSize: 10,
+                      ),
+                    );
+                  },
+                ),
             ],
           ),
         ],
@@ -330,25 +360,34 @@ class _TransactionItemState extends State<TransactionItem> {
             ),
           ),
           const SizedBox(width: AppDimensions.spacing12),
-          Selector<SettingsProvider, ({String symbol, String code})>(
-            selector: (_, settings) => (
-              symbol: settings.currencySymbol,
-              code: settings.currencyCode,
-            ),
-            builder: (context, currency, _) {
-              return Text(
-                UtilityFunction.addCommaWithSign(
-                  widget.transaction.amount,
-                  currencySymbol: currency.symbol,
-                  currencyCode: currency.code,
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Selector<SettingsProvider, ({String symbol, String code})>(
+                selector: (_, settings) => (
+                  symbol: settings.currencySymbol,
+                  code: settings.currencyCode,
                 ),
-                style: AppTextStyles.amount.copyWith(
-                  color: context.textSecondary,
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                ),
-              );
-            },
+                builder: (context, currency, _) {
+                  return Text(
+                    UtilityFunction.addCommaWithSign(
+                      widget.transaction.amount,
+                      currencySymbol: currency.symbol,
+                      currencyCode: currency.code,
+                    ),
+                    style: AppTextStyles.amount.copyWith(
+                      color: context.textSecondary,
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  );
+                },
+              ),
+              if (widget.standalone) ...[
+                const SizedBox(height: 4),
+                _buildDay(),
+              ],
+            ],
           ),
         ],
       ),

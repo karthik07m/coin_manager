@@ -552,7 +552,8 @@ class _DebtDetailScreenState extends State<DebtDetailScreen> {
                           );
                           if (picked != null) {
                             setModalState(() {
-                              paymentDate = picked;
+                              paymentDate = UtilityFunction.withTimeOf(
+                                  picked, paymentDate);
                             });
                           }
                         },
@@ -653,8 +654,8 @@ class _DebtDetailScreenState extends State<DebtDetailScreen> {
                           ),
                           subtitle: Text(
                             debt.isLiability
-                                ? 'Paid to ${debt.debtorName}; not counted as spending'
-                                : 'Received from ${debt.debtorName}; not counted as income',
+                                ? 'Paid to ${debt.debtorName}; counts as spending'
+                                : 'Received from ${debt.debtorName}; counts as income',
                             style: AppTextStyles.caption.copyWith(
                               color: context.textSecondary,
                               fontSize: 11,

@@ -32,7 +32,7 @@ class ChartsScreen extends StatefulWidget {
 
 class _ChartsScreenState extends State<ChartsScreen> {
   DateTime _selectedMonth = DateTime.now();
-  bool _isInitialized = false;
+  bool _wasVisible = false;
   int _selectedChart = 0; // 0 for Expenses, 1 for Accounts
   int _categorySelectionResetToken = 0;
   List<Transaction> _previousMonthTransactions = [];
@@ -42,10 +42,6 @@ class _ChartsScreenState extends State<ChartsScreen> {
   void initState() {
     super.initState();
     widget.activationSignal.addListener(_handleActivation);
-    // Load data when screen is first created
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _fetchData(context, _selectedMonth);
-    });
   }
 
   @override
@@ -59,17 +55,16 @@ class _ChartsScreenState extends State<ChartsScreen> {
     setState(() {
       _categorySelectionResetToken++;
     });
-    _fetchData(context, _selectedMonth);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // Refresh data when returning to this screen
-    if (_isInitialized) {
-      _fetchData(context, _selectedMonth);
-    }
-    _isInitialized = true;
+    // Reload each time the tab reappears: other screens, including the list a
+    // slice opens, may have loaded other dates into the shared list.
+    final visible = TickerMode.of(context);
+    if (visible && !_wasVisible) _fetchData(context, _selectedMonth);
+    _wasVisible = visible;
   }
 
   Future<void> _fetchData(BuildContext context, DateTime month) async {
@@ -107,7 +102,8 @@ class _ChartsScreenState extends State<ChartsScreen> {
           category['id'] as int: category['name'] as String,
     };
 
-    if (!mounted) return;
+    // A slow load for a month since left must not land under the new one.
+    if (!mounted || month != _selectedMonth) return;
     setState(() {
       _previousMonthTransactions = previousTransactions;
       _categoryNames = categoryNames;
@@ -115,12 +111,14 @@ class _ChartsScreenState extends State<ChartsScreen> {
   }
 
   void _showMonthPicker(BuildContext context) {
+    // Browsing years must not touch the screen's month: closing the picker
+    // without choosing left the title on one year and the charts on another.
+    var viewingYear = _selectedMonth.year;
     showDialog(
       context: context,
       builder: (BuildContext context) {
         return StatefulBuilder(
           builder: (context, setState) {
-            final viewingYear = _selectedMonth.year;
             final months = List.generate(12, (index) {
               return DateTime(viewingYear, index + 1);
             });
@@ -151,18 +149,13 @@ class _ChartsScreenState extends State<ChartsScreen> {
                           children: [
                             IconButton(
                               onPressed: () {
-                                setState(() {
-                                  _selectedMonth = DateTime(
-                                    _selectedMonth.year - 1,
-                                    _selectedMonth.month,
-                                  );
-                                });
+                                setState(() => viewingYear--);
                               },
                               icon: Icon(Icons.chevron_left,
                                   color: context.textSecondary),
                             ),
                             Text(
-                              '${_selectedMonth.year}',
+                              '$viewingYear',
                               style: AppTextStyles.bodyLarge.copyWith(
                                 fontWeight: FontWeight.bold,
                                 color: context.textPrimary,
@@ -170,12 +163,7 @@ class _ChartsScreenState extends State<ChartsScreen> {
                             ),
                             IconButton(
                               onPressed: () {
-                                setState(() {
-                                  _selectedMonth = DateTime(
-                                    _selectedMonth.year + 1,
-                                    _selectedMonth.month,
-                                  );
-                                });
+                                setState(() => viewingYear++);
                               },
                               icon: Icon(Icons.chevron_right,
                                   color: context.textSecondary),
@@ -211,6 +199,7 @@ class _ChartsScreenState extends State<ChartsScreen> {
                               // Update the parent state and close dialog
                               this.setState(() {
                                 _selectedMonth = month;
+                                _previousMonthTransactions = [];
                                 _categorySelectionResetToken++;
                               });
                               _fetchData(context, month);
@@ -365,6 +354,7 @@ class _ChartsScreenState extends State<ChartsScreen> {
                           context,
                           transactions: transactions,
                           accounts: accountProvider.accounts,
+                          netWorth: accountProvider.netWorth,
                           totalExpenses: totalExpenses,
                           currencySymbol: settings.currencySymbol,
                           currencyCode: settings.currencyCode,
@@ -388,12 +378,12 @@ class _ChartsScreenState extends State<ChartsScreen> {
                             screenHeight:
                                 MediaQuery.of(context).size.height * 0.8,
                             categories: transactionProvider.categories,
-                            totalExpenses: totalExpenses,
                             currentMonth: _selectedMonth,
+                            previousAmounts:
+                                _expensesByCategory(_previousMonthTransactions),
                             resetSelectionToken: _categorySelectionResetToken,
                           )
                         : AccountsPieChart(
-                            totalExpenses: totalExpenses,
                             currentMonth: _selectedMonth,
                           ),
                   ),
@@ -411,6 +401,7 @@ class _ChartsScreenState extends State<ChartsScreen> {
                       onViewMonth: (month) {
                         setState(() {
                           _selectedMonth = month;
+                          _previousMonthTransactions = [];
                           _categorySelectionResetToken++;
                         });
                         _fetchData(context, month);
@@ -421,7 +412,8 @@ class _ChartsScreenState extends State<ChartsScreen> {
                   // Net worth over time — Accounts tab only.
                   if (_selectedChart == 1) ...[
                     const SizedBox(height: AppDimensions.spacing20),
-                    const NetWorthTrendChart(),
+                    // Keyed so it reloads when a balance changes.
+                    NetWorthTrendChart(key: ValueKey(accountProvider.netWorth)),
                   ],
                 ],
                 ),
@@ -480,6 +472,15 @@ class _ChartsScreenState extends State<ChartsScreen> {
     final topCategory = _topExpenseCategory(transactions);
     final previousTopCategory = _topExpenseCategory(previousTransactions);
     final netSavings = totalIncome - totalExpenses;
+    final now = DateTime.now();
+    final isCurrentMonth =
+        _selectedMonth.year == now.year && _selectedMonth.month == now.month;
+    // Early in a month nearly everything looks "down", so say what it is
+    // being compared with.
+    final previousName = DateFormat('MMM')
+        .format(DateTime(_selectedMonth.year, _selectedMonth.month - 1));
+    final versus =
+        isCurrentMonth ? 'vs all of $previousName' : 'vs $previousName';
     final trendColor =
         expenseDelta <= 0 ? AppColors.positive : AppColors.negative;
 
@@ -532,6 +533,8 @@ class _ChartsScreenState extends State<ChartsScreen> {
                         expenseDelta: expenseDelta,
                         expensePercent: expensePercent,
                         topCategory: topCategory.name,
+                        versus: versus,
+                        hasExpenses: totalExpenses > 0,
                       ),
                       style: AppTextStyles.bodySmall.copyWith(
                         color: context.textSecondary,
@@ -559,7 +562,7 @@ class _ChartsScreenState extends State<ChartsScreen> {
                       : UtilityFunction.formatMoney(totalExpenses,
                           symbol: currencySymbol, currencyCode: currencyCode),
                   detail: previousExpenses > 0
-                      ? '${expensePercent.abs().toStringAsFixed(0)}% vs last month'
+                      ? '${expensePercent.abs().toStringAsFixed(0)}% $versus'
                       : 'No previous data',
                   color: previousExpenses > 0
                       ? trendColor
@@ -608,8 +611,7 @@ class _ChartsScreenState extends State<ChartsScreen> {
                           incomeDelta, currencySymbol, currencyCode)
                       : UtilityFunction.formatMoney(totalIncome,
                           symbol: currencySymbol, currencyCode: currencyCode),
-                  detail:
-                      previousIncome > 0 ? 'vs last month' : 'No previous data',
+                  detail: previousIncome > 0 ? versus : 'No previous data',
                   color: previousIncome <= 0
                       ? context.textPrimary
                       : incomeDelta >= 0
@@ -645,6 +647,7 @@ class _ChartsScreenState extends State<ChartsScreen> {
     BuildContext context, {
     required List<Transaction> transactions,
     required List<Account> accounts,
+    required double netWorth,
     required double totalExpenses,
     required String currencySymbol,
     required String currencyCode,
@@ -669,11 +672,6 @@ class _ChartsScreenState extends State<ChartsScreen> {
       }
     }
 
-    // Net worth: assets minus liabilities (credit-card balances are debt).
-    final totalBalance = accounts.fold(
-        0.0,
-        (sum, a) =>
-            a.isLiability ? sum - a.currentBalance : sum + a.currentBalance);
     final accountCount = accounts.length;
     final avgPerAccount = accountCount > 0 ? totalExpenses / accountCount : 0.0;
 
@@ -753,9 +751,9 @@ class _ChartsScreenState extends State<ChartsScreen> {
                 child: _buildInsightMetric(
                   context,
                   label: 'Net worth',
-                  value: money(totalBalance),
+                  value: money(netWorth),
                   detail: 'assets − liabilities',
-                  color: totalBalance >= 0
+                  color: netWorth >= 0
                       ? AppColors.positive
                       : AppColors.negative,
                 ),
@@ -874,7 +872,7 @@ class _ChartsScreenState extends State<ChartsScreen> {
     return ((current - previous) / previous) * 100;
   }
 
-  _CategoryInsight _topExpenseCategory(List<Transaction> transactions) {
+  Map<int, double> _expensesByCategory(List<Transaction> transactions) {
     final provider = context.read<TransactionProvider>();
     final totals = <int, double>{};
     for (final transaction in transactions) {
@@ -882,7 +880,11 @@ class _ChartsScreenState extends State<ChartsScreen> {
       totals[transaction.categoryId] =
           (totals[transaction.categoryId] ?? 0) + provider.baseAmount(transaction);
     }
+    return totals;
+  }
 
+  _CategoryInsight _topExpenseCategory(List<Transaction> transactions) {
+    final totals = _expensesByCategory(transactions);
     if (totals.isEmpty) {
       return const _CategoryInsight(name: 'None', amount: 0);
     }
@@ -916,15 +918,15 @@ class _ChartsScreenState extends State<ChartsScreen> {
     required double expenseDelta,
     required double expensePercent,
     required String topCategory,
+    required String versus,
+    required bool hasExpenses,
   }) {
-    if (!hasPrevious) {
-      return 'First month of data. $topCategory leads this month.';
-    }
-    if (expenseDelta == 0) {
-      return 'Spending is flat compared with last month.';
-    }
+    if (!hasExpenses) return 'No spending in this month.';
+    final leader = '$topCategory is the biggest category.';
+    if (!hasPrevious) return leader;
+    if (expenseDelta == 0) return 'Spending is unchanged $versus. $leader';
     final direction = expenseDelta > 0 ? 'up' : 'down';
-    return 'Spending is $direction ${expensePercent.abs().toStringAsFixed(0)}%. $topCategory leads this month.';
+    return 'Spending is $direction ${expensePercent.abs().toStringAsFixed(0)}% $versus. $leader';
   }
 }
 

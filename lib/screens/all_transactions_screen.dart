@@ -26,6 +26,10 @@ class AllTransactionsScreen extends StatefulWidget {
   final DateTime? initialEndDate;
   final int? initialCategoryId;
   final int? initialAccountId;
+
+  /// Several at once, for a chart total or its "others" slice.
+  final Set<int>? initialCategoryIds;
+  final Set<int>? initialAccountIds;
   final bool hideFiltersInitially;
 
   const AllTransactionsScreen({
@@ -34,8 +38,67 @@ class AllTransactionsScreen extends StatefulWidget {
     this.initialEndDate,
     this.initialCategoryId,
     this.initialAccountId,
+    this.initialCategoryIds,
+    this.initialAccountIds,
     this.hideFiltersInitially = false,
   });
+
+  /// Opens [month]'s transactions from a chart, limited to the given
+  /// categories or accounts. Null means all of them.
+  static Future<void> openMonth(
+    BuildContext context,
+    DateTime month, {
+    Set<int>? categoryIds,
+    Set<int>? accountIds,
+  }) {
+    // One id uses the ordinary filter, which can name it and show a balance.
+    int? single(Set<int>? ids) => ids?.length == 1 ? ids!.first : null;
+    Set<int>? several(Set<int>? ids) => ids?.length == 1 ? null : ids;
+
+    return Navigator.push(
+      context,
+      PageRouteBuilder(
+        pageBuilder: (context, animation, secondaryAnimation) =>
+            AllTransactionsScreen(
+          initialStartDate: DateTime(month.year, month.month, 1),
+          initialEndDate: DateTime(month.year, month.month + 1, 0),
+          initialCategoryId: single(categoryIds),
+          initialAccountId: single(accountIds),
+          initialCategoryIds: several(categoryIds),
+          initialAccountIds: several(accountIds),
+          hideFiltersInitially: true,
+        ),
+        transitionsBuilder: (context, animation, secondaryAnimation, child) {
+          final slideCurve = CurvedAnimation(
+            parent: animation,
+            curve: const Interval(0.0, 1.0, curve: Curves.easeOutCubic),
+          );
+          final fadeCurve = CurvedAnimation(
+            parent: animation,
+            curve: const Interval(0.0, 0.5, curve: Curves.easeIn),
+          );
+          final scaleCurve = CurvedAnimation(
+            parent: animation,
+            curve: const Interval(0.0, 0.8, curve: Curves.easeOutBack),
+          );
+          return SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0.15, 0.0),
+              end: Offset.zero,
+            ).animate(slideCurve),
+            child: FadeTransition(
+              opacity: fadeCurve,
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.95, end: 1.0).animate(scaleCurve),
+                child: child,
+              ),
+            ),
+          );
+        },
+        transitionDuration: const Duration(milliseconds: 500),
+      ),
+    );
+  }
 
   @override
   State<AllTransactionsScreen> createState() => _AllTransactionsScreenState();
@@ -52,6 +115,9 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
   bool? _isExpenseFilter; // null = all, true = expenses, false = income
   int? _selectedCategoryId;
   int? _selectedAccountId;
+  // Set by a chart; picking a single category or account replaces them.
+  Set<int>? _categoryIds;
+  Set<int>? _accountIds;
   double? _minAmount;
   double? _maxAmount;
   bool? _recurringFilter;
@@ -91,6 +157,9 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
     if (widget.initialAccountId != null) {
       _selectedAccountId = widget.initialAccountId;
     }
+
+    _categoryIds = widget.initialCategoryIds;
+    _accountIds = widget.initialAccountIds;
 
     // Hide filters initially if requested (e.g., when coming from drill-down)
     _filtersHiddenByUser = widget.hideFiltersInitially;
@@ -182,6 +251,8 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
     var count = 0;
     if (_selectedCategoryId != null) count++;
     if (_selectedAccountId != null) count++;
+    if (_categoryIds != null) count++;
+    if (_accountIds != null) count++;
     if (_minAmount != null) count++;
     if (_maxAmount != null) count++;
     if (_recurringFilter != null) count++;
@@ -201,6 +272,8 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
     setState(() {
       _selectedCategoryId = null;
       _selectedAccountId = null;
+      _categoryIds = null;
+      _accountIds = null;
       _minAmount = null;
       _maxAmount = null;
       _recurringFilter = null;
@@ -217,6 +290,8 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
       _isExpenseFilter = null;
       _selectedCategoryId = null;
       _selectedAccountId = null;
+      _categoryIds = null;
+      _accountIds = null;
       _minAmount = null;
       _maxAmount = null;
       _recurringFilter = null;
@@ -587,10 +662,20 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
                     return false;
                   }
 
+                  if (_categoryIds != null &&
+                      !_categoryIds!.contains(t.categoryId)) {
+                    return false;
+                  }
+
                   // Account filter
                   if (_selectedAccountId != null &&
                       t.accountId != _selectedAccountId &&
                       t.transferAccountId != _selectedAccountId) {
+                    return false;
+                  }
+
+                  if (_accountIds != null &&
+                      !_accountIds!.contains(t.accountId)) {
                     return false;
                   }
 
@@ -656,7 +741,7 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
                         totalIncome += amt;
                       }
                     }
-                  } else if (!transaction.isLoan || _selectedAccountId != null) {
+                  } else {
                     if (transaction.isExpense) {
                       totalExpense += amt;
                     } else {
@@ -853,6 +938,16 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
                   _buildActiveFilterChip(
                     account.name,
                     () => setState(() => _selectedAccountId = null),
+                  ),
+                if (_categoryIds != null)
+                  _buildActiveFilterChip(
+                    '${_categoryIds!.length} categories',
+                    () => setState(() => _categoryIds = null),
+                  ),
+                if (_accountIds != null)
+                  _buildActiveFilterChip(
+                    '${_accountIds!.length} accounts',
+                    () => setState(() => _accountIds = null),
                   ),
                 if (_minAmount != null)
                   _buildActiveFilterChip(
@@ -1448,18 +1543,20 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
   }
 
   Widget _buildAccountChip(int? id, String name, StateSetter setSheetState) {
+    final isSelected = _selectedAccountId == id && _accountIds == null;
     return _buildSheetChip(
       label: name,
-      isSelected: _selectedAccountId == id,
+      isSelected: isSelected,
       leading: Icon(
         id == null ? Icons.all_inbox_outlined : Icons.account_balance_wallet,
         size: 16,
-        color: _selectedAccountId == id
-            ? context.appAccent
-            : context.textSecondary,
+        color: isSelected ? context.appAccent : context.textSecondary,
       ),
       onTap: () {
-        setState(() => _selectedAccountId = id);
+        setState(() {
+          _selectedAccountId = id;
+          _accountIds = null;
+        });
         setSheetState(() {});
       },
     );
@@ -1467,7 +1564,7 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
 
   Widget _buildCategoryChip(
       int? id, String name, String? icon, StateSetter setSheetState) {
-    final isSelected = _selectedCategoryId == id;
+    final isSelected = _selectedCategoryId == id && _categoryIds == null;
     return _buildSheetChip(
       label: name,
       isSelected: isSelected,
@@ -1488,7 +1585,10 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
               ),
             ),
       onTap: () {
-        setState(() => _selectedCategoryId = id);
+        setState(() {
+          _selectedCategoryId = id;
+          _categoryIds = null;
+        });
         setSheetState(() {});
       },
     );

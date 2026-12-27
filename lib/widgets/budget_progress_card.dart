@@ -12,7 +12,6 @@ class BudgetProgressCard extends StatelessWidget {
   final Color categoryColor;
   final double budgetAmount;
   final double spentAmount;
-  final int transactionCount;
   final int daysRemaining;
   final int daysElapsed;
   final int periodDays;
@@ -26,7 +25,6 @@ class BudgetProgressCard extends StatelessWidget {
     required this.categoryColor,
     required this.budgetAmount,
     required this.spentAmount,
-    required this.transactionCount,
     required this.daysRemaining,
     required this.daysElapsed,
     required this.periodDays,
@@ -54,9 +52,10 @@ class BudgetProgressCard extends StatelessWidget {
       statusColor = AppColors.positive;
     }
 
-    final String txText = transactionCount == 1
-        ? '1 transaction'
-        : '$transactionCount transactions';
+    // What a budget is for: how much is left. Tapping lists the spending.
+    final left = budgetAmount - spentAmount;
+    final leftText =
+        left < 0 ? '${_money(-left)} over' : '${_money(left)} left';
 
     return Container(
       margin: const EdgeInsets.only(bottom: AppDimensions.spacing16),
@@ -91,7 +90,9 @@ class BudgetProgressCard extends StatelessWidget {
                               CircularProgressIndicator(
                             value: value,
                             strokeWidth: 3.5,
-                            backgroundColor: context.appBackground,
+                            // The page colour made an empty track invisible.
+                            backgroundColor:
+                                AppColors.divider.withValues(alpha: 0.35),
                             valueColor:
                                 AlwaysStoppedAnimation<Color>(statusColor),
                           ),
@@ -195,7 +196,8 @@ class BudgetProgressCard extends StatelessWidget {
                                     LinearProgressIndicator(
                                   value: value,
                                   minHeight: 4.5,
-                                  backgroundColor: context.appBackground,
+                                  backgroundColor:
+                                      AppColors.divider.withValues(alpha: 0.35),
                                   valueColor: AlwaysStoppedAnimation<Color>(
                                       statusColor),
                                 ),
@@ -206,10 +208,12 @@ class BudgetProgressCard extends StatelessWidget {
                           Expanded(
                             flex: 4,
                             child: Text(
-                              txText,
+                              leftText,
                               textAlign: TextAlign.right,
                               style: AppTextStyles.caption.copyWith(
-                                color: context.textSecondary,
+                                color: left < 0
+                                    ? AppColors.negative
+                                    : context.textSecondary,
                                 fontSize: 12,
                                 fontWeight: FontWeight.w400,
                               ),

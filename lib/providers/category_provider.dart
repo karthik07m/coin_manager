@@ -1,4 +1,5 @@
 import '../db/category_db_helper.dart';
+import '../db/monthly_budget_db_helper.dart';
 import 'package:flutter/material.dart';
 import '../models/category.dart';
 import '../utilities/constants.dart';
@@ -72,8 +73,12 @@ class CategoryProvider with ChangeNotifier {
 
   /// Delete a category by ID and remove it from cache
   Future<void> deleteCategory(int id) async {
-    final deletedName = _categoryMap[id]?.name ?? 'Category';
+    final deleted = _categoryMap[id];
+    final deletedName = deleted?.name ?? 'Category';
     await DBHelper().deleteCategory(id);
+    if (deleted != null && _ownsBudget(deleted)) {
+      await MonthlyBudgetDBHelper().deleteCategory(deleted.name);
+    }
 
     // Remove from both list and map
     _categories.removeWhere((category) => category.id == id);
@@ -85,6 +90,7 @@ class CategoryProvider with ChangeNotifier {
 
   /// Update an existing category and refresh the list for its type
   Future<void> updateCategory(Category category) async {
+    final before = _categoryMap[category.id];
     await DBHelper().updateCategory(
       category.id!,
       name: category.name,
@@ -94,9 +100,19 @@ class CategoryProvider with ChangeNotifier {
       color: category.colorValue,
       modifiedOn: category.modifiedOn,
     );
+    if (before != null && _ownsBudget(before)) {
+      await MonthlyBudgetDBHelper().renameCategory(before.name, category.name);
+    }
     ActivityLogger().updated(ActivityEntity.category, category.name);
     await fetchAllCategories();
   }
+
+  /// Budgets are kept by name and only for expenses, so an income category,
+  /// or a second one sharing the name, must not take a budget with it.
+  bool _ownsBudget(Category category) =>
+      category.isExpense &&
+      !_categories.any(
+          (c) => c.id != category.id && c.isExpense && c.name == category.name);
 
   /// Fetch category details by ID using the map for quick access
   Future<Category?> getCategoryDetailsById(int id) async {

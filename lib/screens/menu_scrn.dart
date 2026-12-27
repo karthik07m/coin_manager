@@ -9,7 +9,6 @@ import 'ai_assistant_screen.dart';
 import 'transaction_form.dart';
 import 'package:provider/provider.dart';
 import '../providers/settings_provider.dart';
-import '../utilities/id_generator.dart';
 import '../providers/monthly_budget_provider.dart';
 import '../providers/transaction_provider.dart';
 import '../providers/account_provider.dart';
@@ -96,7 +95,8 @@ class BottomNavBarState extends State<MenuScrn>
     // Roll the budget into the new month: carry last month's figures (total
     // and category split) forward so every month starts tracked, and only
     // fall back to the recurring amount when there's no earlier month yet.
-    if (settings.recurBudget) {
+    if (settings.recurBudget &&
+        !await monthlyBudgetProvider.isMonthDecided(currentMonth)) {
       final rolledFrom =
           await monthlyBudgetProvider.rollOverBudget(currentMonth);
 
@@ -142,7 +142,8 @@ class BottomNavBarState extends State<MenuScrn>
         settings.recurIncome &&
         settings.monthlyIncome > 0) {
       final incomeTransaction = Transaction.createNew(
-        id: newId(),
+        // Deterministic so two synced devices can't both add this month's.
+        id: 'auto-income-$autoIncomeKey',
         amount: settings.monthlyIncome,
         categoryId: defaultIncomeCat,
         accountId: accountProvider.defaultAccount?.id ?? 1,
@@ -180,6 +181,16 @@ class BottomNavBarState extends State<MenuScrn>
       _tabDirection = index > _selectedIndex ? 1 : -1;
       if (index == 3) {
         _chartsActivationSignal.value++;
+      }
+      if (index == 4) {
+        // The assistant answers about this month from the shared list, which
+        // may be holding whichever month another tab was showing.
+        final now = DateTime.now();
+        Provider.of<TransactionProvider>(context, listen: false)
+            .loadTransactionsFromDB(
+          startDate: DateTime(now.year, now.month, 1),
+          endDate: DateTime(now.year, now.month + 1, 0),
+        );
       }
       _selectedIndex = index;
     });

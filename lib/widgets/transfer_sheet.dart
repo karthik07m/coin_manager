@@ -468,6 +468,8 @@ class _TransferPageState extends State<_TransferPage> {
       firstDate: DateTime(2000),
       lastDate: DateTime.now(),
     );
-    if (picked != null) setState(() => _date = picked);
+    if (picked != null) {
+      setState(() => _date = UtilityFunction.withTimeOf(picked, _date));
+    }
   }
 }

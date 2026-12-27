@@ -1,3 +1,4 @@
+import 'cloud_sync_screen.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -411,6 +412,16 @@ class SettingsScreen extends StatelessWidget {
                     subtitle: 'View and restore previous backups',
                     onTap: () {
                       Navigator.pushNamed(context, '/backup_management');
+                    },
+                  ),
+                  _buildSettingTile(
+                    context,
+                    icon: Icons.cloud_sync_outlined,
+                    activeIcon: Icons.cloud_sync,
+                    title: 'Cloud Sync (phone + web)',
+                    subtitle: 'Keep Coinly in sync across your devices',
+                    onTap: () {
+                      Navigator.pushNamed(context, CloudSyncScreen.routeName);
                     },
                   ),
                   _buildSettingTile(

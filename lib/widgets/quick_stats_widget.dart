@@ -64,15 +64,18 @@ class QuickStatsWidget extends StatelessWidget {
         // A category-scoped budget only measures the categories it covers;
         // the rest is reported separately rather than dropped.
         final categoryProvider = Provider.of<CategoryProvider>(context);
-        final summary = BudgetScopeSummary.compute(
-          monthExpenses: allMonthExpenses,
-          amountOf: transactionProvider.baseAmount,
-          scope: budgetProvider.getScope(currentMonth),
-          budgetedCategoryIds: BudgetScopeSummary.budgetedCategoryIds(
-            categories: categoryProvider.categories,
-            budgetFor: (name) => budgetProvider.getBudget(name, currentMonth),
-          ),
+        final budgetedCategoryIds = BudgetScopeSummary.budgetedCategoryIds(
+          categories: categoryProvider.categories,
+          budgetFor: (name) => budgetProvider.getBudget(name, currentMonth),
         );
+        BudgetScopeSummary inScope(List<Transaction> expenses) =>
+            BudgetScopeSummary.compute(
+              monthExpenses: expenses,
+              amountOf: transactionProvider.baseAmount,
+              scope: budgetProvider.getScope(currentMonth),
+              budgetedCategoryIds: budgetedCategoryIds,
+            );
+        final summary = inScope(allMonthExpenses);
         final monthExpenses = summary.countedExpenses;
         final totalExpenses = summary.countedSpent;
         final budgetRemaining = totalBudget - totalExpenses;
@@ -102,27 +105,46 @@ class QuickStatsWidget extends StatelessWidget {
         final calendarProgress =
             (elapsedForPace / daysInMonth * 100).clamp(0.0, 100.0);
 
+        // Today's spending is in the total, so today is in the day count.
         final avgDailySpending =
-            daysElapsed > 0 ? totalExpenses / daysElapsed : totalExpenses;
+            totalExpenses / (isCurrentMonth ? now.day : daysInMonth);
         final safeDailyBudget = daysRemaining > 0 && budgetRemaining > 0
             ? budgetRemaining / daysRemaining
             : 0.0;
         // Fixed bills count once; only variable spending extrapolates.
         final projectedSpend = BudgetProjection.compute(
           monthExpensesToDate: monthExpenses,
-          upcomingRecurring: transactionProvider.allUpcomingTransactions,
+          // Same scope as the spending, or rent still due counted against a
+          // groceries-only budget.
+          upcomingRecurring:
+              inScope(transactionProvider.allUpcomingTransactions)
+                  .countedExpenses,
+          amountOf: transactionProvider.baseAmount,
           selectedMonth: selectedMonth,
           totalBudget: totalBudget,
         ).projected;
         final paceDelta =
             totalBudget > 0 ? budgetUsedPercent - calendarProgress : 0.0;
 
-        final statusColor = _statusColor(budgetUsedPercent, paceDelta);
-        final statusText = _statusText(budgetUsedPercent, paceDelta);
+        // Pace only means something while the month is running: a finished
+        // month at 85% said "Watch it".
+        final isOver = budgetRemaining < 0;
+        final statusColor = isCurrentMonth
+            ? _statusColor(budgetUsedPercent, paceDelta)
+            : isOver
+                ? AppColors.negative
+                : AppColors.positive;
+        final statusText = isCurrentMonth
+            ? _statusText(budgetUsedPercent, paceDelta)
+            : isOver
+                ? 'Over budget'
+                : isPastMonth
+                    ? 'Under budget'
+                    : 'Not started';
         final monthName = DateFormat('MMMM').format(selectedMonth);
 
-        String money(double v) =>
-            UtilityFunction.formatMoney(v, symbol: currencySymbol, showDecimals: true);
+        String money(double v) => UtilityFunction.formatMoney(v,
+            symbol: currencySymbol, showDecimals: true);
 
         return Tappable(
           color: context.appSurface,
@@ -246,8 +268,7 @@ class QuickStatsWidget extends StatelessWidget {
                     _buildPaceBar(
                       context,
                       spentFraction: (budgetUsedPercent / 100).clamp(0.0, 1.0),
-                      todayFraction:
-                          (calendarProgress / 100).clamp(0.0, 1.0),
+                      todayFraction: (calendarProgress / 100).clamp(0.0, 1.0),
                       showTodayMarker: isCurrentMonth,
                       statusColor: statusColor,
                     ),
@@ -304,47 +325,56 @@ class QuickStatsWidget extends StatelessWidget {
                         ),
                       ),
                     ],
-                    const SizedBox(height: 16),
+                    if (isCurrentMonth || isPastMonth)
+                      const SizedBox(height: 16),
 
-                    // Flat stat row — no rainbow tiles.
-                    Container(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      decoration: BoxDecoration(
-                        // Tonal inset: the old fill matched the card, so only its
-                        // outline showed. A faint tint separates it without one.
-                        color: context.textPrimary.withValues(alpha: 0.04),
-                        borderRadius: BorderRadius.circular(12),
-                        border: context.cardBorder,
+                    // Flat stat row — no rainbow tiles. Nothing to report for
+                    // a month that hasn't started.
+                    if (isCurrentMonth || isPastMonth)
+                      Container(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        decoration: BoxDecoration(
+                          // Tonal inset: the old fill matched the card, so only its
+                          // outline showed. A faint tint separates it without one.
+                          color: context.textPrimary.withValues(alpha: 0.04),
+                          borderRadius: BorderRadius.circular(12),
+                          border: context.cardBorder,
+                        ),
+                        child: Row(
+                          children: [
+                            _buildStat(
+                              context,
+                              value: money(isPastMonth
+                                  ? totalExpenses
+                                  : safeDailyBudget),
+                              label:
+                                  isPastMonth ? 'Total spent' : 'Left per day',
+                            ),
+                            _statDivider(context),
+                            _buildStat(
+                              context,
+                              value: money(avgDailySpending),
+                              label: 'Avg spent/day',
+                            ),
+                            if (isCurrentMonth) ...[
+                              _statDivider(context),
+                              _buildStat(
+                                context,
+                                value: money(projectedSpend),
+                                label: projectedSpend > totalBudget
+                                    ? 'Month end · over'
+                                    : 'By month end',
+                              ),
+                            ],
+                          ],
+                        ),
                       ),
-                      child: Row(
-                        children: [
-                          _buildStat(
-                            context,
-                            value: money(safeDailyBudget),
-                            label: 'Daily budget',
-                          ),
-                          _statDivider(context),
-                          _buildStat(
-                            context,
-                            value: money(avgDailySpending),
-                            label: 'Avg spent/day',
-                          ),
-                          _statDivider(context),
-                          _buildStat(
-                            context,
-                            value: money(projectedSpend),
-                            label: projectedSpend > totalBudget
-                                ? 'Projected · over'
-                                : 'Projected',
-                          ),
-                        ],
-                      ),
-                    ),
                     if (isCurrentMonth) ...[
                       const SizedBox(height: 12),
                       _buildInsightFooter(
                         context,
                         monthExpenses: monthExpenses,
+                        amountOf: transactionProvider.baseAmount,
                         projectedSpend: projectedSpend,
                         totalBudget: totalBudget,
                         currencySymbol: currencySymbol,
@@ -432,8 +462,8 @@ class QuickStatsWidget extends StatelessWidget {
               // "TODAY" label + downward caret, centered over the marker.
               if (showTodayMarker)
                 Positioned(
-                  left: (markerX - labelWidth / 2)
-                      .clamp(0.0, width - labelWidth),
+                  left:
+                      (markerX - labelWidth / 2).clamp(0.0, width - labelWidth),
                   top: 0,
                   width: labelWidth,
                   child: Column(
@@ -516,6 +546,7 @@ class QuickStatsWidget extends StatelessWidget {
   Widget _buildInsightFooter(
     BuildContext context, {
     required List<Transaction> monthExpenses,
+    required double Function(Transaction) amountOf,
     required double projectedSpend,
     required double totalBudget,
     required String currencySymbol,
@@ -527,12 +558,12 @@ class QuickStatsWidget extends StatelessWidget {
     final totalsByCategory = <int, double>{};
     for (final t in monthExpenses) {
       totalsByCategory[t.categoryId] =
-          (totalsByCategory[t.categoryId] ?? 0) + t.amount;
+          (totalsByCategory[t.categoryId] ?? 0) + amountOf(t);
     }
     String? topCategoryText;
     if (totalsByCategory.isNotEmpty) {
-      final top = totalsByCategory.entries
-          .reduce((a, b) => a.value >= b.value ? a : b);
+      final top =
+          totalsByCategory.entries.reduce((a, b) => a.value >= b.value ? a : b);
       final categoryProvider =
           Provider.of<CategoryProvider>(context, listen: false);
       final name = categoryProvider.categoryMap[top.key]?.name;

@@ -400,6 +400,39 @@ class MonthlyBudgetDBHelper {
     });
   }
 
+  /// Whether this month was ever decided: a saved budget, or a cleared one
+  /// (a zero total). Months never touched have no row.
+  Future<bool> hasTotalRow(String month) async {
+    final db = await database;
+    final rows = await db.query('budget_totals',
+        where: 'month_key = ?', whereArgs: [month], limit: 1);
+    return rows.isNotEmpty;
+  }
+
+  /// Budgets are stored by category name, so a rename has to move them or
+  /// the category loses its budget in every month.
+  Future<void> renameCategory(String from, String to) async {
+    if (from == to) return;
+    final db = await database;
+    await db.transaction((txn) async {
+      // A month where [to] already has a budget keeps it.
+      await txn.rawUpdate(
+        'UPDATE budget_values SET category_name = ? WHERE category_name = ? '
+        'AND month_key NOT IN '
+        '(SELECT month_key FROM budget_values WHERE category_name = ?)',
+        [to, from, to],
+      );
+      await txn.delete('budget_values',
+          where: 'category_name = ?', whereArgs: [from]);
+    });
+  }
+
+  Future<void> deleteCategory(String name) async {
+    final db = await database;
+    await db
+        .delete('budget_values', where: 'category_name = ?', whereArgs: [name]);
+  }
+
   /// Replaces [toMonth]'s budget with [fromMonth]'s.
   Future<void> copyBudget({
     required String fromMonth,

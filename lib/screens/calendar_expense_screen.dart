@@ -5,10 +5,16 @@ import 'package:intl/intl.dart';
 import '../providers/transaction_provider.dart';
 import '../providers/settings_provider.dart';
 import '../providers/category_provider.dart';
+import '../providers/account_provider.dart';
 import '../models/transaction.dart';
 import '../utilities/constants.dart';
 import '../utilities/theme_helper.dart';
 import '../utilities/functions.dart';
+
+/// Years the calendar covers. Home's month picker stops at the same ones,
+/// because TableCalendar breaks when opened outside its range.
+const firstCalendarYear = 2000;
+const lastCalendarYear = 2100;
 
 class CalendarExpenseScreen extends StatefulWidget {
   final DateTime selectedMonth;
@@ -183,8 +189,8 @@ class _CalendarExpenseScreenState extends State<CalendarExpenseScreen>
                       ),
                     ),
                     child: TableCalendar(
-                      firstDay: DateTime(2020, 1, 1),
-                      lastDay: DateTime(2030, 12, 31),
+                      firstDay: DateTime(firstCalendarYear),
+                      lastDay: DateTime(lastCalendarYear, 12, 31),
                       focusedDay: _focusedDay,
                       selectedDayPredicate: (day) =>
                           isSameDay(_selectedDay, day),
@@ -362,7 +368,7 @@ class _CalendarExpenseScreenState extends State<CalendarExpenseScreen>
                         const SizedBox(height: AppDimensions.spacing12),
                         _buildSummaryRow(
                           context,
-                          'Average/Day',
+                          'Average on days you spent',
                           UtilityFunction.addCommaWithSign(
                             avgDaily.toDouble(),
                             currencySymbol:
@@ -410,6 +416,20 @@ class _CalendarExpenseScreenState extends State<CalendarExpenseScreen>
     bool hasTransactions,
     String currencySymbol,
   ) {
+    // Pale tints sit close to the page colour, so white text only works on
+    // the stronger ones.
+    final Color textColor;
+    if (isSelected) {
+      textColor = Theme.of(context).colorScheme.onPrimary;
+    } else if (expense > 0) {
+      final cell = Color.alphaBlend(backgroundColor, context.appSurfaceLight);
+      textColor = ThemeData.estimateBrightnessForColor(cell) == Brightness.dark
+          ? Colors.white
+          : Colors.black;
+    } else {
+      textColor = context.textPrimary;
+    }
+
     return Container(
       margin: const EdgeInsets.all(2),
       decoration: BoxDecoration(
@@ -431,9 +451,7 @@ class _CalendarExpenseScreenState extends State<CalendarExpenseScreen>
             Text(
               '${day.day}',
               style: AppTextStyles.bodyMedium.copyWith(
-                color: isSelected
-                    ? Colors.white
-                    : (expense > 0 ? Colors.white : context.textPrimary),
+                color: textColor,
                 fontWeight:
                     isToday || isSelected ? FontWeight.bold : FontWeight.normal,
                 fontSize: 14,
@@ -447,9 +465,7 @@ class _CalendarExpenseScreenState extends State<CalendarExpenseScreen>
                   child: Text(
                     '$currencySymbol${_formatAmount(expense)}',
                     style: TextStyle(
-                      color: isSelected
-                          ? Colors.white.withValues(alpha: 0.9)
-                          : Colors.white,
+                      color: textColor,
                       fontSize: 10,
                       fontWeight: FontWeight.bold,
                     ),
@@ -611,6 +627,12 @@ class _DayDetailsSheet extends StatelessWidget {
                   itemCount: transactions.length,
                   itemBuilder: (context, index) {
                     final transaction = transactions[index];
+                    // Rows show the account's own currency; totals convert.
+                    final currencyCode = Provider.of<AccountProvider>(context,
+                                listen: false)
+                            .getAccountById(transaction.accountId)
+                            ?.currency ??
+                        '';
                     final category = categoryProvider.categories.firstWhere(
                       (c) => c.id == transaction.categoryId,
                       orElse: () => categoryProvider.categories.first,
@@ -693,7 +715,9 @@ class _DayDetailsSheet extends StatelessWidget {
                           Text(
                             UtilityFunction.addCommaWithSign(
                               transaction.amount,
-                              currencySymbol: settingsProvider.currencySymbol,
+                              currencySymbol: currencyCode.isEmpty
+                                  ? settingsProvider.currencySymbol
+                                  : currencySymbolForCode(currencyCode),
                             ),
                             style: AppTextStyles.bodyLarge.copyWith(
                               color: transaction.isTransfer

@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../models/budget_scope.dart';
 import '../providers/monthly_budget_provider.dart';
 import '../providers/category_provider.dart';
 import '../providers/transaction_provider.dart';
 import '../models/category.dart';
+import '../widgets/discard_changes_dialog.dart';
 import '../widgets/category_editor_sheet.dart';
 import '../utilities/constants.dart';
 import '../utilities/theme_helper.dart';
@@ -60,6 +62,32 @@ class _ManageBudgetScreenState extends State<ManageBudgetScreen> {
 
   /// Whether the month being edited already has a saved budget.
   bool _monthHasSavedBudget = false;
+
+  /// The form as last loaded or saved; null while loading.
+  String? _savedForm;
+
+  /// Everything the user can change here, as one comparable value.
+  String get _form => [
+        _scope.name,
+        _enteredTotalBudget,
+        for (final entry in _enteredCategoryBudgets().entries)
+          if (entry.value > 0) '${entry.key}=${entry.value}',
+      ].join('|');
+
+  bool get _hasUnsavedChanges => _savedForm != null && _form != _savedForm;
+
+  /// Digits with at most one decimal point. "1,200" used to be accepted in a
+  /// category box and then saved as nothing.
+  static final _amountFormatter = TextInputFormatter.withFunction(
+    (before, after) =>
+        RegExp(r'^\d*\.?\d{0,2}$').hasMatch(after.text) ? after : before,
+  );
+
+  /// Asks before throwing away typed amounts. True means go ahead.
+  Future<bool> _confirmDiscard() async =>
+      !_hasUnsavedChanges ||
+      await confirmDiscardChanges(
+          context, 'Your changes to $_monthLabel are not saved yet.');
 
   String get _monthKey => BudgetPeriod.keyFor(_selectedMonth);
 
@@ -124,6 +152,9 @@ class _ManageBudgetScreenState extends State<ManageBudgetScreen> {
       }
     }
 
+    // Before auto-filling: those figures are a suggestion, not saved yet.
+    _savedForm = _form;
+
     if (widget.autoAllocateOnOpen && !_didAutoAllocateOnOpen) {
       _didAutoAllocateOnOpen = true;
       _autoAllocateBudgets(showSnack: false);
@@ -139,8 +170,10 @@ class _ManageBudgetScreenState extends State<ManageBudgetScreen> {
     }
   }
 
-  String _formatAmount(double amount) =>
-      amount > 0 ? amount.toStringAsFixed(2) : '';
+  /// Whole amounts without ".00", which didn't fit the category boxes.
+  String _formatAmount(double amount) => amount <= 0
+      ? ''
+      : amount.toStringAsFixed(amount == amount.roundToDouble() ? 0 : 2);
 
   /// Loads a saved month's figures into the form without writing anything.
   void _applySnapshot(MonthBudgetSnapshot snapshot) {
@@ -148,7 +181,8 @@ class _ManageBudgetScreenState extends State<ManageBudgetScreen> {
     _scope = snapshot.scope;
 
     for (final entry in _categoryControllers.entries) {
-      entry.value.text = _formatAmount(snapshot.categoryBudgets[entry.key] ?? 0);
+      entry.value.text =
+          _formatAmount(snapshot.categoryBudgets[entry.key] ?? 0);
     }
   }
 
@@ -220,6 +254,9 @@ class _ManageBudgetScreenState extends State<ManageBudgetScreen> {
     MonthlyBudgetProvider budgetProvider,
     SettingsProvider settings,
   ) {
+    // The figure on screen, not the last saved one: typing a new total and
+    // tapping Auto Fill used to put the old total back.
+    if (_enteredTotalBudget > 0) return _enteredTotalBudget;
     final currentTotalBudget = budgetProvider.getTotalBudget(_monthKey);
     if (currentTotalBudget > 0) return currentTotalBudget;
     if (settings.monthlyBudget > 0) return settings.monthlyBudget;
@@ -289,7 +326,7 @@ class _ManageBudgetScreenState extends State<ManageBudgetScreen> {
       baseAmount,
     );
 
-    _totalBudgetController.text = baseAmount.toStringAsFixed(2);
+    _totalBudgetController.text = _formatAmount(baseAmount);
 
     for (final category in expenseCategories) {
       final amount = allocations[category.name] ?? 0.0;
@@ -310,7 +347,7 @@ class _ManageBudgetScreenState extends State<ManageBudgetScreen> {
       if (showSnack) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Auto allocated with ${rule.name}'),
+            content: const Text('Budget split. Adjust anything, then save.'),
             backgroundColor: AppColors.positive,
             behavior: SnackBarBehavior.floating,
           ),
@@ -388,7 +425,7 @@ class _ManageBudgetScreenState extends State<ManageBudgetScreen> {
     if (match != true || !mounted) return;
 
     setState(() {
-      _totalBudgetController.text = allocated.toStringAsFixed(2);
+      _totalBudgetController.text = _formatAmount(allocated);
     });
   }
 
@@ -468,7 +505,7 @@ class _ManageBudgetScreenState extends State<ManageBudgetScreen> {
     final derivedFromCategories = totalBudget <= 0 && totalAllocated > 0;
     if (derivedFromCategories) {
       totalBudget = totalAllocated;
-      _totalBudgetController.text = totalBudget.toStringAsFixed(2);
+      _totalBudgetController.text = _formatAmount(totalBudget);
     }
 
     if (totalBudget <= 0 && totalAllocated <= 0 && !_monthHasSavedBudget) {
@@ -505,6 +542,7 @@ class _ManageBudgetScreenState extends State<ManageBudgetScreen> {
 
       if (!mounted) return;
       setState(() {
+        _savedForm = _form;
         _monthHasSavedBudget = totalBudget > 0 || totalAllocated > 0;
         _seededFromLabel = null;
       });
@@ -577,7 +615,19 @@ class _ManageBudgetScreenState extends State<ManageBudgetScreen> {
       if (existing == null) {
         await categoryProvider.addCategory(category);
       } else {
+        final hadChanges = _hasUnsavedChanges;
         await categoryProvider.updateCategory(category);
+        if (!mounted) return;
+        await context.read<MonthlyBudgetProvider>().reload();
+        // Carry the typed amount to the new name; left under the old one it
+        // was still added to the total, with no box to see it in.
+        final typed = _categoryControllers[existing.name]?.text;
+        if (typed != null && existing.name != category.name) {
+          _categoryControllers.remove(existing.name);
+          (_categoryControllers[category.name] ??= TextEditingController())
+              .text = typed;
+          if (!hadChanges) _savedForm = _form;
+        }
       }
       if (mounted) setState(() {});
     } catch (e) {
@@ -625,7 +675,11 @@ class _ManageBudgetScreenState extends State<ManageBudgetScreen> {
     try {
       await Provider.of<CategoryProvider>(context, listen: false)
           .deleteCategory(category.id ?? 0);
-      _categoryControllers.remove(category.name)?.dispose();
+      if (!mounted) return;
+      final hadChanges = _hasUnsavedChanges;
+      await context.read<MonthlyBudgetProvider>().reload();
+      _categoryControllers.remove(category.name);
+      if (!hadChanges) _savedForm = _form;
       if (mounted) setState(() {});
     } catch (e) {
       if (!mounted) return;
@@ -712,6 +766,7 @@ class _ManageBudgetScreenState extends State<ManageBudgetScreen> {
         }
         _monthHasSavedBudget = false;
         _seededFromLabel = null;
+        _savedForm = _form;
       });
 
       ScaffoldMessenger.of(context).showSnackBar(
@@ -733,6 +788,18 @@ class _ManageBudgetScreenState extends State<ManageBudgetScreen> {
   }
 
   void _copyToNextMonth() async {
+    // Copying nothing would wipe next month's budget.
+    if (_enteredTotalBudget <= 0 && _enteredAllocated <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Enter a budget for $_monthLabel first'),
+          backgroundColor: AppColors.warning,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
     final nextMonth = BudgetPeriod.nextMonth(_selectedMonth);
     final nextMonthName = DateFormat('MMMM yyyy').format(nextMonth);
 
@@ -789,6 +856,8 @@ class _ManageBudgetScreenState extends State<ManageBudgetScreen> {
 
       if (!mounted) return;
       setState(() {
+        _totalBudgetController.text = _formatAmount(totalBudget);
+        _savedForm = _form;
         _monthHasSavedBudget = totalBudget > 0 || totalAllocated > 0;
         _seededFromLabel = null;
       });
@@ -813,14 +882,16 @@ class _ManageBudgetScreenState extends State<ManageBudgetScreen> {
     }
   }
 
-  void _selectMonth(DateTime month) {
+  Future<void> _selectMonth(DateTime month) async {
     final target = DateTime(month.year, month.month);
     if (target.year == _selectedMonth.year &&
         target.month == _selectedMonth.month) {
       return;
     }
+    if (!await _confirmDiscard() || !mounted) return;
 
     setState(() {
+      _savedForm = null;
       _selectedMonth = target;
       for (final controller in _categoryControllers.values) {
         controller.dispose();
@@ -968,658 +1039,686 @@ class _ManageBudgetScreenState extends State<ManageBudgetScreen> {
     final settingsProvider = Provider.of<SettingsProvider>(context);
     final currencySymbol = settingsProvider.currencySymbol;
 
-    return Scaffold(
-      backgroundColor: context.appBackground,
-      appBar: AppBar(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        if (await _confirmDiscard() && context.mounted) Navigator.pop(context);
+      },
+      // The body shrinks above the keyboard so the lower categories stay
+      // reachable; the save button keeps its place at the bottom.
+      child: Scaffold(
         backgroundColor: context.appBackground,
-        // Short, so it doesn't truncate next to the month chip and menu.
-        title: const Text('Budget'),
-        elevation: 0,
-        actions: [
-          TextButton.icon(
-            onPressed: () => _showMonthPicker(context),
-            icon: const Icon(Icons.calendar_month, size: 18),
-            label: Text(DateFormat('MMM yyyy').format(_selectedMonth)),
-          ),
-          PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert),
-            tooltip: 'Month options',
-            color: context.appSurface,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
+        appBar: AppBar(
+          backgroundColor: context.appBackground,
+          // Short, so it doesn't truncate next to the month chip and menu.
+          title: const Text('Budget'),
+          elevation: 0,
+          actions: [
+            TextButton.icon(
+              onPressed: () => _showMonthPicker(context),
+              icon: const Icon(Icons.calendar_month, size: 18),
+              label: Text(DateFormat('MMM yyyy').format(_selectedMonth)),
             ),
-            onSelected: (value) {
-              switch (value) {
-                case 'copyPrevious':
-                  _copyFromPreviousMonth();
-                  break;
-                case 'copyNext':
-                  _copyToNextMonth();
-                  break;
-                case 'clear':
-                  _clearMonthBudget();
-                  break;
+            PopupMenuButton<String>(
+              icon: const Icon(Icons.more_vert),
+              tooltip: 'Month options',
+              color: context.appSurface,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              onSelected: (value) {
+                switch (value) {
+                  case 'copyPrevious':
+                    _copyFromPreviousMonth();
+                    break;
+                  case 'copyNext':
+                    _copyToNextMonth();
+                    break;
+                  case 'clear':
+                    _clearMonthBudget();
+                    break;
+                }
+              },
+              itemBuilder: (context) => [
+                const PopupMenuItem(
+                  value: 'copyPrevious',
+                  child: Row(
+                    children: [
+                      Icon(Icons.history, size: 18),
+                      SizedBox(width: 10),
+                      Text('Copy from last month'),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'copyNext',
+                  child: Row(
+                    children: [
+                      Icon(Icons.copy_all_outlined, size: 18),
+                      SizedBox(width: 10),
+                      Text('Copy to next month'),
+                    ],
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'clear',
+                  child: Row(
+                    children: [
+                      Icon(Icons.delete_outline,
+                          size: 18, color: AppColors.negative),
+                      const SizedBox(width: 10),
+                      Text(
+                        'Clear this month',
+                        style: TextStyle(color: AppColors.negative),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+        body: SafeArea(
+          child: Consumer3<CategoryProvider, MonthlyBudgetProvider,
+              TransactionProvider>(
+            builder: (context, categoryProvider, budgetProvider,
+                transactionProvider, child) {
+              final currentMonth = _monthKey;
+              final allCategories = categoryProvider.categories;
+              final categories =
+                  allCategories.where((cat) => cat.isExpense).toList();
+
+              // Calculate totals from provider
+              double totalAllocated = 0;
+              for (var category in categories) {
+                final storedBudget =
+                    budgetProvider.getBudget(category.name, currentMonth);
+
+                // Initialize controller if needed
+                if (!_categoryControllers.containsKey(category.name)) {
+                  _categoryControllers[category.name] = TextEditingController(
+                    text: _formatAmount(storedBudget),
+                  );
+                }
+
+                totalAllocated +=
+                    _controllerBudgetFor(category.name, storedBudget);
               }
-            },
-            itemBuilder: (context) => [
-              const PopupMenuItem(
-                value: 'copyPrevious',
-                child: Row(
-                  children: [
-                    Icon(Icons.history, size: 18),
-                    SizedBox(width: 10),
-                    Text('Copy from last month'),
-                  ],
-                ),
-              ),
-              const PopupMenuItem(
-                value: 'copyNext',
-                child: Row(
-                  children: [
-                    Icon(Icons.copy_all_outlined, size: 18),
-                    SizedBox(width: 10),
-                    Text('Copy to next month'),
-                  ],
-                ),
-              ),
-              PopupMenuItem(
-                value: 'clear',
-                child: Row(
-                  children: [
-                    Icon(Icons.delete_outline,
-                        size: 18, color: AppColors.negative),
-                    const SizedBox(width: 10),
-                    Text(
-                      'Clear this month',
-                      style: TextStyle(color: AppColors.negative),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-      body: SafeArea(
-        child: Consumer3<CategoryProvider, MonthlyBudgetProvider,
-            TransactionProvider>(
-          builder: (context, categoryProvider, budgetProvider,
-              transactionProvider, child) {
-            final currentMonth = _monthKey;
-            final allCategories = categoryProvider.categories;
-            final categories =
-                allCategories.where((cat) => cat.isExpense).toList();
 
-            // Calculate totals from provider
-            double totalAllocated = 0;
-            for (var category in categories) {
-              final storedBudget =
-                  budgetProvider.getBudget(category.name, currentMonth);
+              final storedTotalBudget =
+                  budgetProvider.getTotalBudget(currentMonth);
+              final totalBudgetText = _totalBudgetController.text.trim();
+              final totalBudget = totalBudgetText.isEmpty
+                  ? 0.0
+                  : double.tryParse(totalBudgetText) ?? storedTotalBudget;
+              final remainingBudget = totalBudget - totalAllocated;
+              // Compared with a tolerance: a split of an indivisible total can
+              // land a fraction of a cent over, which must not read as "over
+              // budget by 0.00".
+              final isOverAllocated =
+                  totalAllocated - totalBudget > _overAllocationTolerance;
+              final progress = totalBudget > 0
+                  ? (totalAllocated / totalBudget).clamp(0.0, 1.0)
+                  : 0.0;
+              final autoAllocationBase = _autoAllocationBaseAmount(
+                budgetProvider,
+                settingsProvider,
+              );
 
-              // Initialize controller if needed
-              if (!_categoryControllers.containsKey(category.name)) {
-                _categoryControllers[category.name] = TextEditingController(
-                  text: storedBudget > 0 ? storedBudget.toStringAsFixed(2) : '',
-                );
-              }
-
-              totalAllocated +=
-                  _controllerBudgetFor(category.name, storedBudget);
-            }
-
-            final storedTotalBudget =
-                budgetProvider.getTotalBudget(currentMonth);
-            final totalBudgetText = _totalBudgetController.text.trim();
-            final totalBudget = totalBudgetText.isEmpty
-                ? 0.0
-                : double.tryParse(totalBudgetText) ?? storedTotalBudget;
-            final remainingBudget = totalBudget - totalAllocated;
-            // Compared with a tolerance: a split of an indivisible total can
-            // land a fraction of a cent over, which must not read as "over
-            // budget by 0.00".
-            final isOverAllocated =
-                totalAllocated - totalBudget > _overAllocationTolerance;
-            final progress = totalBudget > 0
-                ? (totalAllocated / totalBudget).clamp(0.0, 1.0)
-                : 0.0;
-            final allocationRule = _selectedBudgetRule(settingsProvider);
-            final autoAllocationBase = _autoAllocationBaseAmount(
-              budgetProvider,
-              settingsProvider,
-            );
-
-            return Column(
-              children: [
-                Expanded(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(AppDimensions.spacing16),
-                    child: Form(
-                      key: _formKey,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          // Professional Budget Header Card
-                          Container(
-                            padding: const EdgeInsets.all(24),
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                colors: [
-                                  context.appAccent,
-                                  context.appAccent.withValues(alpha: 0.8),
-                                ],
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                              ),
-                              borderRadius: BorderRadius.circular(20),
-                              boxShadow: [
-                                BoxShadow(
-                                  color:
-                                      context.appAccent.withValues(alpha: 0.3),
-                                  blurRadius: 16,
-                                  offset: const Offset(0, 8),
+              return Column(
+                children: [
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(AppDimensions.spacing16),
+                      child: Form(
+                        key: _formKey,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // Professional Budget Header Card
+                            Container(
+                              padding: const EdgeInsets.all(24),
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  colors: [
+                                    context.appAccent,
+                                    context.appAccent.withValues(alpha: 0.8),
+                                  ],
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
                                 ),
-                              ],
-                            ),
-                            child: Column(
-                              children: [
-                                Text(
-                                  _monthLabel,
-                                  style: AppTextStyles.bodyMedium.copyWith(
-                                    color: Colors.white.withValues(alpha: 0.9),
-                                    fontSize: 13,
+                                borderRadius: BorderRadius.circular(20),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: context.appAccent
+                                        .withValues(alpha: 0.3),
+                                    blurRadius: 16,
+                                    offset: const Offset(0, 8),
                                   ),
-                                ),
-                                const SizedBox(height: 12),
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  crossAxisAlignment: CrossAxisAlignment.center,
-                                  children: [
-                                    Text(
-                                      currencySymbol,
-                                      style: AppTextStyles.h2.copyWith(
-                                        color: Colors.white,
-                                        fontSize: 28,
-                                      ),
+                                ],
+                              ),
+                              child: Column(
+                                children: [
+                                  Text(
+                                    _monthLabel,
+                                    style: AppTextStyles.bodyMedium.copyWith(
+                                      color:
+                                          Colors.white.withValues(alpha: 0.9),
+                                      fontSize: 13,
                                     ),
-                                    const SizedBox(width: 4),
-                                    Flexible(
-                                      child: IntrinsicWidth(
-                                        child: TextFormField(
-                                          controller: _totalBudgetController,
-                                          textAlign: TextAlign.center,
-                                          style: AppTextStyles.h1.copyWith(
-                                            color: Colors.white,
-                                            fontSize: 36,
-                                            fontWeight: FontWeight.bold,
-                                          ),
-                                          decoration: const InputDecoration(
-                                            hintText: '0.00',
-                                            hintStyle: TextStyle(
-                                              color: Colors.white60,
-                                            ),
-                                            border: InputBorder.none,
-                                            isDense: true,
-                                            contentPadding: EdgeInsets.zero,
-                                          ),
-                                          keyboardType: const TextInputType
-                                              .numberWithOptions(decimal: true),
-                                          onChanged: (_) => setState(() {}),
-                                          // Deliberately no "required" rule:
-                                          // an empty field means "budget by
-                                          // category", and blocking here is
-                                          // what made a set budget feel
-                                          // uneditable.
-                                          validator: (value) {
-                                            final text = value?.trim() ?? '';
-                                            if (text.isEmpty) return null;
-
-                                            final amount =
-                                                double.tryParse(text);
-                                            if (amount == null) {
-                                              return 'Enter a number';
-                                            }
-                                            if (amount < 0) {
-                                              return "Can't be negative";
-                                            }
-                                            return null;
-                                          },
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.center,
+                                    children: [
+                                      Text(
+                                        currencySymbol,
+                                        style: AppTextStyles.h2.copyWith(
+                                          color: Colors.white,
+                                          fontSize: 28,
                                         ),
                                       ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 20),
-                                // Progress bar
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(8),
-                                  child: LinearProgressIndicator(
-                                    value: progress,
-                                    backgroundColor:
-                                        Colors.white.withValues(alpha: 0.3),
-                                    valueColor: AlwaysStoppedAnimation<Color>(
-                                      isOverAllocated
-                                          ? AppColors.negative
-                                          : Colors.white,
-                                    ),
-                                    minHeight: 10,
-                                  ),
-                                ),
-                                const SizedBox(height: 16),
-                                // Summary row
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: _buildWhiteSummaryItem(
-                                        'Allocated',
-                                        totalAllocated,
-                                        currencySymbol,
-                                      ),
-                                    ),
-                                    Container(
-                                      height: 40,
-                                      width: 1,
-                                      color:
-                                          Colors.white.withValues(alpha: 0.3),
-                                    ),
-                                    Expanded(
-                                      child: _buildWhiteSummaryItem(
-                                        isOverAllocated
-                                            ? 'Over by'
-                                            : 'Unallocated',
-                                        isOverAllocated
-                                            ? remainingBudget.abs()
-                                            : (remainingBudget < 0
-                                                ? 0
-                                                : remainingBudget),
-                                        currencySymbol,
-                                        isWarning: isOverAllocated,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: AppDimensions.spacing16),
-                          _buildScopeSelector(context, categories.length),
-                          const SizedBox(height: AppDimensions.spacing16),
-                          _buildMonthStatusBanner(
-                            context,
-                            totalBudget: totalBudget,
-                            totalAllocated: totalAllocated,
-                            currencySymbol: currencySymbol,
-                          ),
-                          _buildAutoAllocationPanel(
-                            context,
-                            allocationRule,
-                            autoAllocationBase,
-                            currencySymbol,
-                          ),
-                          const SizedBox(height: 28),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                'Category budgets',
-                                style: AppTextStyles.sectionTitle.copyWith(
-                                  color: context.textSecondary,
-                                ),
-                              ),
-                              Text(
-                                '${categories.length} Categories',
-                                style: AppTextStyles.caption.copyWith(
-                                  color: context.textSecondary
-                                      .withValues(alpha: 0.6),
-                                  fontSize: 11,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 16),
+                                      const SizedBox(width: 4),
+                                      Flexible(
+                                        child: IntrinsicWidth(
+                                          child: TextFormField(
+                                            controller: _totalBudgetController,
+                                            textAlign: TextAlign.center,
+                                            style: AppTextStyles.h1.copyWith(
+                                              color: Colors.white,
+                                              fontSize: 36,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                            decoration: const InputDecoration(
+                                              hintText: '0.00',
+                                              hintStyle: TextStyle(
+                                                color: Colors.white60,
+                                              ),
+                                              border: InputBorder.none,
+                                              isDense: true,
+                                              contentPadding: EdgeInsets.zero,
+                                            ),
+                                            keyboardType: const TextInputType
+                                                .numberWithOptions(
+                                                decimal: true),
+                                            inputFormatters: [_amountFormatter],
+                                            onChanged: (_) => setState(() {}),
+                                            // Deliberately no "required" rule:
+                                            // an empty field means "budget by
+                                            // category", and blocking here is
+                                            // what made a set budget feel
+                                            // uneditable.
+                                            validator: (value) {
+                                              final text = value?.trim() ?? '';
+                                              if (text.isEmpty) return null;
 
-                          // Professional Category Cards
-                          ListView.separated(
-                            shrinkWrap: true,
-                            physics: const NeverScrollableScrollPhysics(),
-                            itemCount: categories.length,
-                            separatorBuilder: (ctx, i) =>
-                                const SizedBox(height: 14),
-                            itemBuilder: (context, index) {
-                              final category = categories[index];
-                              final storedBudget = budgetProvider.getBudget(
-                                category.name,
-                                currentMonth,
-                              );
-                              final budget = _controllerBudgetFor(
-                                category.name,
-                                storedBudget,
-                              );
-
-                              // Calculate spending
-                              final startDate =
-                                  BudgetPeriod.startOfMonth(_selectedMonth);
-                              final endDate =
-                                  BudgetPeriod.endOfMonth(_selectedMonth);
-                              final spent =
-                                  transactionProvider.getCategorySpending(
-                                      category.id!, startDate, endDate);
-                              final percentSpent =
-                                  budget > 0 ? (spent / budget) : 0.0;
-
-                              // Determine color
-                              Color progressColor;
-                              if (percentSpent >= 1.0) {
-                                progressColor = AppColors.negative;
-                              } else if (percentSpent >= 0.8) {
-                                progressColor = AppColors.warning;
-                              } else {
-                                progressColor = AppColors.positive;
-                              }
-
-                              return RepaintBoundary(
-                                child: Container(
-                                  decoration: BoxDecoration(
-                                    color: context.appSurface,
-                                    borderRadius: BorderRadius.circular(16),
-                                    border: Border.all(
-                                      color: budget > 0
-                                          ? progressColor.withValues(alpha: 0.2)
-                                          : AppColors.divider
-                                              .withValues(alpha: 0.3),
-                                      width: 1,
-                                    ),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: Colors.black
-                                            .withValues(alpha: 0.05),
-                                        blurRadius: 8,
-                                        offset: const Offset(0, 2),
+                                              final amount =
+                                                  double.tryParse(text);
+                                              if (amount == null) {
+                                                return 'Enter a number';
+                                              }
+                                              if (amount < 0) {
+                                                return "Can't be negative";
+                                              }
+                                              return null;
+                                            },
+                                          ),
+                                        ),
                                       ),
                                     ],
                                   ),
-                                  padding: const EdgeInsets.all(16),
-                                  child: Column(
+                                  const SizedBox(height: 20),
+                                  // Progress bar
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: LinearProgressIndicator(
+                                      value: progress,
+                                      backgroundColor:
+                                          Colors.white.withValues(alpha: 0.3),
+                                      valueColor: AlwaysStoppedAnimation<Color>(
+                                        isOverAllocated
+                                            ? AppColors.negative
+                                            : Colors.white,
+                                      ),
+                                      minHeight: 10,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 16),
+                                  // Summary row
+                                  Row(
                                     children: [
-                                      // Top row: Icon, Name, Input
-                                      Row(
-                                        children: [
-                                          // Icon
-                                          Container(
-                                            width: 48,
-                                            height: 48,
-                                            padding: const EdgeInsets.all(10),
-                                            decoration: BoxDecoration(
-                                              color: category.color
-                                                  .withValues(alpha: 0.15),
-                                              borderRadius:
-                                                  BorderRadius.circular(12),
+                                      Expanded(
+                                        child: _buildWhiteSummaryItem(
+                                          'Allocated',
+                                          totalAllocated,
+                                          currencySymbol,
+                                        ),
+                                      ),
+                                      Container(
+                                        height: 40,
+                                        width: 1,
+                                        color:
+                                            Colors.white.withValues(alpha: 0.3),
+                                      ),
+                                      Expanded(
+                                        child: _buildWhiteSummaryItem(
+                                          isOverAllocated
+                                              ? 'Over by'
+                                              : 'Unallocated',
+                                          isOverAllocated
+                                              ? remainingBudget.abs()
+                                              : (remainingBudget < 0
+                                                  ? 0
+                                                  : remainingBudget),
+                                          currencySymbol,
+                                          isWarning: isOverAllocated,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: AppDimensions.spacing16),
+                            _buildScopeSelector(context, categories.length),
+                            const SizedBox(height: AppDimensions.spacing16),
+                            _buildMonthStatusBanner(
+                              context,
+                              totalBudget: totalBudget,
+                              totalAllocated: totalAllocated,
+                              currencySymbol: currencySymbol,
+                            ),
+                            _buildAutoAllocationPanel(
+                              context,
+                              autoAllocationBase,
+                              currencySymbol,
+                            ),
+                            const SizedBox(height: 28),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'Category budgets',
+                                    style: AppTextStyles.sectionTitle.copyWith(
+                                      color: context.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  '${categories.length} Categories',
+                                  style: AppTextStyles.caption.copyWith(
+                                    color: context.textSecondary
+                                        .withValues(alpha: 0.6),
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 16),
+
+                            // Professional Category Cards
+                            ListView.separated(
+                              shrinkWrap: true,
+                              physics: const NeverScrollableScrollPhysics(),
+                              itemCount: categories.length,
+                              separatorBuilder: (ctx, i) =>
+                                  const SizedBox(height: 14),
+                              itemBuilder: (context, index) {
+                                final category = categories[index];
+                                final storedBudget = budgetProvider.getBudget(
+                                  category.name,
+                                  currentMonth,
+                                );
+                                final budget = _controllerBudgetFor(
+                                  category.name,
+                                  storedBudget,
+                                );
+
+                                // Calculate spending
+                                final startDate =
+                                    BudgetPeriod.startOfMonth(_selectedMonth);
+                                final endDate =
+                                    BudgetPeriod.endOfMonth(_selectedMonth);
+                                final spent =
+                                    transactionProvider.getCategorySpending(
+                                        category.id!, startDate, endDate);
+                                final percentSpent =
+                                    budget > 0 ? (spent / budget) : 0.0;
+
+                                // Determine color
+                                Color progressColor;
+                                if (percentSpent >= 1.0) {
+                                  progressColor = AppColors.negative;
+                                } else if (percentSpent >= 0.8) {
+                                  progressColor = AppColors.warning;
+                                } else {
+                                  progressColor = AppColors.positive;
+                                }
+
+                                return RepaintBoundary(
+                                  child: Container(
+                                    decoration: BoxDecoration(
+                                      color: context.appSurface,
+                                      borderRadius: BorderRadius.circular(16),
+                                      border: Border.all(
+                                        color: budget > 0
+                                            ? progressColor.withValues(
+                                                alpha: 0.2)
+                                            : AppColors.divider
+                                                .withValues(alpha: 0.3),
+                                        width: 1,
+                                      ),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: Colors.black
+                                              .withValues(alpha: 0.05),
+                                          blurRadius: 8,
+                                          offset: const Offset(0, 2),
+                                        ),
+                                      ],
+                                    ),
+                                    padding: const EdgeInsets.all(16),
+                                    child: Column(
+                                      children: [
+                                        // Top row: Icon, Name, Input
+                                        Row(
+                                          children: [
+                                            // Icon
+                                            Container(
+                                              width: 48,
+                                              height: 48,
+                                              padding: const EdgeInsets.all(10),
+                                              decoration: BoxDecoration(
+                                                color: category.color
+                                                    .withValues(alpha: 0.15),
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
+                                              ),
+                                              child: Image.asset(
+                                                category.icon,
+                                                fit: BoxFit.contain,
+                                              ),
                                             ),
-                                            child: Image.asset(
-                                              category.icon,
-                                              fit: BoxFit.contain,
+                                            const SizedBox(width: 14),
+                                            // Category name
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(
+                                                    category.name,
+                                                    style: AppTextStyles
+                                                        .bodyLarge
+                                                        .copyWith(
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                      fontSize: 15,
+                                                    ),
+                                                  ),
+                                                  if (budget > 0) ...[
+                                                    const SizedBox(height: 2),
+                                                    Text(
+                                                      'Spent ${UtilityFunction.formatMoney(spent, symbol: currencySymbol)}',
+                                                      style: AppTextStyles
+                                                          .caption
+                                                          .copyWith(
+                                                        color: progressColor,
+                                                        fontSize: 11,
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ],
+                                              ),
                                             ),
-                                          ),
-                                          const SizedBox(width: 14),
-                                          // Category name
-                                          Expanded(
-                                            child: Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              children: [
-                                                Text(
-                                                  category.name,
-                                                  style: AppTextStyles.bodyLarge
-                                                      .copyWith(
-                                                    fontWeight: FontWeight.bold,
+                                            const SizedBox(width: 12),
+                                            // Budget input
+                                            SizedBox(
+                                              width: 108,
+                                              child: TextFormField(
+                                                controller:
+                                                    _categoryControllers[
+                                                        category.name],
+                                                textAlign: TextAlign.end,
+                                                style:
+                                                    AppTextStyles.h3.copyWith(
+                                                  fontSize: 17,
+                                                  fontWeight: FontWeight.bold,
+                                                ),
+                                                decoration: InputDecoration(
+                                                  hintText: '0',
+                                                  hintStyle: TextStyle(
+                                                    color: context.textSecondary
+                                                        .withValues(alpha: 0.4),
+                                                  ),
+                                                  prefixText:
+                                                      '$currencySymbol ',
+                                                  prefixStyle: TextStyle(
+                                                    color:
+                                                        context.textSecondary,
                                                     fontSize: 15,
                                                   ),
-                                                ),
-                                                if (budget > 0) ...[
-                                                  const SizedBox(height: 2),
-                                                  Text(
-                                                    'Spent: ${UtilityFunction.formatMoney(spent, symbol: currencySymbol, showDecimals: true)}',
-                                                    style: AppTextStyles.caption
-                                                        .copyWith(
-                                                      color: progressColor,
-                                                      fontSize: 11,
-                                                      fontWeight:
-                                                          FontWeight.w600,
-                                                    ),
+                                                  isDense: true,
+                                                  border: OutlineInputBorder(
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            12),
+                                                    borderSide: BorderSide.none,
                                                   ),
+                                                  filled: true,
+                                                  fillColor:
+                                                      context.appSurfaceLight,
+                                                  contentPadding:
+                                                      const EdgeInsets
+                                                          .symmetric(
+                                                    horizontal: 14,
+                                                    vertical: 14,
+                                                  ),
+                                                ),
+                                                keyboardType:
+                                                    const TextInputType
+                                                        .numberWithOptions(
+                                                        decimal: true),
+                                                inputFormatters: [
+                                                  _amountFormatter
                                                 ],
-                                              ],
-                                            ),
-                                          ),
-                                          const SizedBox(width: 12),
-                                          // Budget input
-                                          SizedBox(
-                                            width: 100,
-                                            child: TextFormField(
-                                              controller: _categoryControllers[
-                                                  category.name],
-                                              textAlign: TextAlign.end,
-                                              style: AppTextStyles.h3.copyWith(
-                                                fontSize: 17,
-                                                fontWeight: FontWeight.bold,
+                                                onChanged: (_) =>
+                                                    setState(() {}),
                                               ),
-                                              decoration: InputDecoration(
-                                                hintText: '0',
-                                                hintStyle: TextStyle(
-                                                  color: context.textSecondary
-                                                      .withValues(alpha: 0.4),
-                                                ),
-                                                prefixText: '$currencySymbol ',
-                                                prefixStyle: TextStyle(
-                                                  color: context.textSecondary,
-                                                  fontSize: 15,
-                                                ),
-                                                isDense: true,
-                                                border: OutlineInputBorder(
-                                                  borderRadius:
-                                                      BorderRadius.circular(12),
-                                                  borderSide: BorderSide.none,
-                                                ),
-                                                filled: true,
-                                                fillColor:
-                                                    context.appSurfaceLight,
-                                                contentPadding:
-                                                    const EdgeInsets.symmetric(
-                                                  horizontal: 14,
-                                                  vertical: 14,
-                                                ),
+                                            ),
+                                            // Edit / delete menu
+                                            PopupMenuButton<String>(
+                                              icon: Icon(
+                                                Icons.more_vert,
+                                                size: 20,
+                                                color: context.textSecondary,
                                               ),
-                                              keyboardType: const TextInputType
-                                                  .numberWithOptions(
-                                                  decimal: true),
-                                              onChanged: (_) => setState(() {}),
-                                            ),
-                                          ),
-                                          // Edit / delete menu
-                                          PopupMenuButton<String>(
-                                            icon: Icon(
-                                              Icons.more_vert,
-                                              size: 20,
-                                              color: context.textSecondary,
-                                            ),
-                                            padding: EdgeInsets.zero,
-                                            splashRadius: 20,
-                                            color: context.appSurface,
-                                            shape: RoundedRectangleBorder(
-                                              borderRadius:
-                                                  BorderRadius.circular(12),
-                                            ),
-                                            onSelected: (value) {
-                                              if (value == 'edit') {
-                                                _showCategoryEditor(
-                                                    category: category);
-                                              } else if (value == 'delete') {
-                                                _confirmDeleteCategory(
-                                                    category, spent);
-                                              }
-                                            },
-                                            itemBuilder: (context) => [
-                                              const PopupMenuItem(
-                                                value: 'edit',
-                                                child: Row(
-                                                  children: [
-                                                    Icon(Icons.edit_outlined,
-                                                        size: 18),
-                                                    SizedBox(width: 10),
-                                                    Text('Edit'),
-                                                  ],
-                                                ),
+                                              padding: EdgeInsets.zero,
+                                              splashRadius: 20,
+                                              color: context.appSurface,
+                                              shape: RoundedRectangleBorder(
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
                                               ),
-                                              PopupMenuItem(
-                                                value: 'delete',
-                                                child: Row(
-                                                  children: [
-                                                    Icon(Icons.delete_outline,
-                                                        size: 18,
-                                                        color:
-                                                            AppColors.negative),
-                                                    const SizedBox(width: 10),
-                                                    Text(
-                                                      'Delete',
-                                                      style: TextStyle(
+                                              onSelected: (value) {
+                                                if (value == 'edit') {
+                                                  _showCategoryEditor(
+                                                      category: category);
+                                                } else if (value == 'delete') {
+                                                  _confirmDeleteCategory(
+                                                      category, spent);
+                                                }
+                                              },
+                                              itemBuilder: (context) => [
+                                                const PopupMenuItem(
+                                                  value: 'edit',
+                                                  child: Row(
+                                                    children: [
+                                                      Icon(Icons.edit_outlined,
+                                                          size: 18),
+                                                      SizedBox(width: 10),
+                                                      Text('Edit'),
+                                                    ],
+                                                  ),
+                                                ),
+                                                PopupMenuItem(
+                                                  value: 'delete',
+                                                  child: Row(
+                                                    children: [
+                                                      Icon(Icons.delete_outline,
+                                                          size: 18,
                                                           color: AppColors
                                                               .negative),
-                                                    ),
-                                                  ],
+                                                      const SizedBox(width: 10),
+                                                      Text(
+                                                        'Delete',
+                                                        style: TextStyle(
+                                                            color: AppColors
+                                                                .negative),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ],
+                                        ),
+                                        // Progress bar (only if budget is set)
+                                        if (budget > 0) ...[
+                                          const SizedBox(height: 14),
+                                          ClipRRect(
+                                            borderRadius:
+                                                BorderRadius.circular(6),
+                                            child: LinearProgressIndicator(
+                                              value:
+                                                  percentSpent.clamp(0.0, 1.0),
+                                              backgroundColor: AppColors.divider
+                                                  .withValues(alpha: 0.2),
+                                              valueColor:
+                                                  AlwaysStoppedAnimation<Color>(
+                                                      progressColor),
+                                              minHeight: 8,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 8),
+                                          Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.spaceBetween,
+                                            children: [
+                                              Text(
+                                                '${UtilityFunction.budgetPercent(percentSpent * 100)} used',
+                                                style: AppTextStyles.caption
+                                                    .copyWith(
+                                                  color: context.textSecondary,
+                                                  fontSize: 11,
+                                                ),
+                                              ),
+                                              Text(
+                                                '${UtilityFunction.formatMoney((budget - spent).abs(), symbol: currencySymbol, showDecimals: true)} ${spent > budget ? 'over' : 'left'}',
+                                                style: AppTextStyles.caption
+                                                    .copyWith(
+                                                  color: progressColor,
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w600,
                                                 ),
                                               ),
                                             ],
                                           ),
                                         ],
-                                      ),
-                                      // Progress bar (only if budget is set)
-                                      if (budget > 0) ...[
-                                        const SizedBox(height: 14),
-                                        ClipRRect(
-                                          borderRadius:
-                                              BorderRadius.circular(6),
-                                          child: LinearProgressIndicator(
-                                            value: percentSpent.clamp(0.0, 1.0),
-                                            backgroundColor: AppColors.divider
-                                                .withValues(alpha: 0.2),
-                                            valueColor:
-                                                AlwaysStoppedAnimation<Color>(
-                                                    progressColor),
-                                            minHeight: 8,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 8),
-                                        Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.spaceBetween,
-                                          children: [
-                                            Text(
-                                              '${UtilityFunction.budgetPercent(percentSpent * 100)} used',
-                                              style: AppTextStyles.caption
-                                                  .copyWith(
-                                                color: context.textSecondary,
-                                                fontSize: 11,
-                                              ),
-                                            ),
-                                            Text(
-                                              '${UtilityFunction.formatMoney(budget - spent, symbol: currencySymbol, showDecimals: true)} left',
-                                              style: AppTextStyles.caption
-                                                  .copyWith(
-                                                color: progressColor,
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
                                       ],
-                                    ],
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                          const SizedBox(height: 14),
-                          // Add a new expense category
-                          InkWell(
-                            onTap: () => _showCategoryEditor(),
-                            borderRadius: BorderRadius.circular(16),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(vertical: 16),
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(16),
-                                border: Border.all(
-                                  color:
-                                      context.appAccent.withValues(alpha: 0.4),
-                                  width: 1.4,
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Icon(
-                                    Icons.add_rounded,
-                                    size: 20,
-                                    color: context.appAccent,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    'Add category',
-                                    style: AppTextStyles.bodyLarge.copyWith(
-                                      color: context.appAccent,
-                                      fontWeight: FontWeight.w700,
                                     ),
                                   ),
-                                ],
+                                );
+                              },
+                            ),
+                            const SizedBox(height: 14),
+                            // Add a new expense category
+                            InkWell(
+                              onTap: () => _showCategoryEditor(),
+                              borderRadius: BorderRadius.circular(16),
+                              child: Container(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 16),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                    color: context.appAccent
+                                        .withValues(alpha: 0.4),
+                                    width: 1.4,
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(
+                                      Icons.add_rounded,
+                                      size: 20,
+                                      color: context.appAccent,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      'Add category',
+                                      style: AppTextStyles.bodyLarge.copyWith(
+                                        color: context.appAccent,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
-                          ),
-                          const SizedBox(height: 100),
-                        ],
+                            const SizedBox(height: 100),
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ],
-            );
-          },
+                ],
+              );
+            },
+          ),
         ),
-      ),
-      // Fixed bottom save button - stays at bottom even when keyboard opens
-      bottomNavigationBar: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-          child: SizedBox(
-            child: ElevatedButton(
-              onPressed: _isSaving ? null : _saveBudgets,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: context.appAccent,
-                foregroundColor: Colors.white,
-                elevation: 4,
-                shadowColor: context.appAccent.withValues(alpha: 0.3),
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(30),
+        // Fixed bottom save button - stays at bottom even when keyboard opens
+        bottomNavigationBar: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            child: SizedBox(
+              child: ElevatedButton(
+                onPressed: _isSaving ? null : _saveBudgets,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: context.appAccent,
+                  foregroundColor: Colors.white,
+                  elevation: 4,
+                  shadowColor: context.appAccent.withValues(alpha: 0.3),
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(30),
+                  ),
                 ),
-              ),
-              child: _isSaving
-                  ? const SizedBox(
-                      height: 20,
-                      width: 20,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
+                child: _isSaving
+                    ? const SizedBox(
+                        height: 20,
+                        width: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Text(
+                        'Save Changes',
+                        style: AppTextStyles.button,
                       ),
-                    )
-                  : const Text(
-                      'Save Changes',
-                      style: AppTextStyles.button,
-                    ),
+              ),
             ),
           ),
         ),
       ),
-      resizeToAvoidBottomInset:
-          false, // Prevents button from moving with keyboard
     );
   }
 
@@ -1672,9 +1771,8 @@ class _ManageBudgetScreenState extends State<ManageBudgetScreen> {
                     style: AppTextStyles.bodyMedium.copyWith(
                       fontWeight:
                           isSelected ? FontWeight.bold : FontWeight.normal,
-                      color: isSelected
-                          ? context.appAccent
-                          : context.textPrimary,
+                      color:
+                          isSelected ? context.appAccent : context.textPrimary,
                     ),
                   ),
                 ),
@@ -1864,7 +1962,6 @@ class _ManageBudgetScreenState extends State<ManageBudgetScreen> {
 
   Widget _buildAutoAllocationPanel(
     BuildContext context,
-    BudgetRule allocationRule,
     double totalBudget,
     String currencySymbol,
   ) {
@@ -1898,19 +1995,19 @@ class _ManageBudgetScreenState extends State<ManageBudgetScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Smart allocation',
+                  'Split it for me',
                   style: AppTextStyles.bodyLarge.copyWith(
                     fontWeight: FontWeight.bold,
                   ),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '${allocationRule.description} from ${UtilityFunction.formatMoney(totalBudget, symbol: currencySymbol, showDecimals: true)}',
+                  // Not the rule's percentages: with no savings category the
+                  // whole budget is split, so "20% Savings" wasn't true.
+                  'Shares ${UtilityFunction.formatMoney(totalBudget, symbol: currencySymbol)} across your categories, with more for essentials.',
                   style: AppTextStyles.bodySmall.copyWith(
                     color: context.textSecondary,
                   ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
                 ),
               ],
             ),

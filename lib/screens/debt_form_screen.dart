@@ -11,6 +11,7 @@ import '../models/debt.dart';
 import '../models/account.dart';
 import '../models/transaction.dart';
 import '../utilities/constants.dart';
+import '../utilities/functions.dart';
 import '../utilities/theme_helper.dart';
 import '../widgets/calculator_field.dart';
 
@@ -1116,7 +1117,8 @@ class _DebtFormScreenState extends State<DebtFormScreen> {
                   lastDate: DateTime.now(),
                 );
                 if (picked != null && mounted) {
-                  setState(() => _loanDate = picked);
+                  setState(() => _loanDate =
+                      UtilityFunction.withTimeOf(picked, _loanDate));
                 }
               },
             ),

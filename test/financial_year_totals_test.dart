@@ -52,13 +52,14 @@ void main() {
   });
 
   test('January default preserves calendar-year totals', () async {
-    await insert('old', DateTime(2025, 12, 31), 999);
-    await insert('january', DateTime(2026, 1, 1), 40);
-    await insert('december', DateTime(2026, 12, 31, 23, 59, 59, 500), 60);
-    await insert('next', DateTime(2027, 1, 1), 999);
+    // A finished year: spending dated after today is not counted yet.
+    await insert('old', DateTime(2024, 12, 31), 999);
+    await insert('january', DateTime(2025, 1, 1), 40);
+    await insert('december', DateTime(2025, 12, 31, 23, 59, 59, 500), 60);
+    await insert('next', DateTime(2026, 1, 1), 999);
     final provider = TransactionProvider();
     addTearDown(provider.dispose);
-    final totals = await provider.monthlyExpenseTotals(2026);
+    final totals = await provider.monthlyExpenseTotals(2025);
     expect(totals[0], 40);
     expect(totals[11], 60);
     expect(totals.fold<double>(0, (a, b) => a + b), 100);

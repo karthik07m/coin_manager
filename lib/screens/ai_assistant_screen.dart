@@ -216,13 +216,22 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
   }
 
   void _scrollToBottom() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!_scrollController.hasClients) return;
-      _scrollController.animateTo(
-        _scrollController.position.maxScrollExtent,
-        duration: AppDurations.fast,
-        curve: Curves.easeOutCubic,
-      );
+      final messages = context.read<AiAssistantProvider>().messages;
+      // A long review is read from its top, so it isn't chased to the end.
+      final isLong = messages.isNotEmpty && messages.last.text.length > 400;
+      // The list only estimates its length until the last row is built, so
+      // one scroll stopped short and hid a draft's Save button.
+      for (var i = 0; i < 3; i++) {
+        await _scrollController.animateTo(
+          _scrollController.position.maxScrollExtent,
+          duration: AppDurations.fast,
+          curve: Curves.easeOutCubic,
+        );
+        if (isLong || !mounted || !_scrollController.hasClients) return;
+        if (_scrollController.position.extentAfter < 1) return;
+      }
     });
   }
 
@@ -1316,6 +1325,7 @@ class _TransactionDraftCardState extends State<_TransactionDraftCard> {
                     child: OutlinedButton(
                       onPressed: aiProvider.cancelPendingDraft,
                       style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
                         minimumSize:
                             const Size.fromHeight(AppDimensions.buttonHeight),
                         shape: RoundedRectangleBorder(
@@ -1323,7 +1333,8 @@ class _TransactionDraftCardState extends State<_TransactionDraftCard> {
                               BorderRadius.circular(AppDimensions.radiusSmall),
                         ),
                       ),
-                      child: const Text('Discard'),
+                      child: const FittedBox(
+                          fit: BoxFit.scaleDown, child: Text('Discard')),
                     ),
                   ),
                   const SizedBox(width: AppDimensions.spacing8),

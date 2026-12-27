@@ -412,6 +412,7 @@ class BackupService {
   static bool _isDeviceLocalPref(String key) =>
       key == 'scheduledBillReminderIds' ||
       key == 'isFirstLaunch' ||
+      key.startsWith('sync_') ||
       key.startsWith('review_') ||
       key.startsWith('fx_rates_');
 

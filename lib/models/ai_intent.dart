@@ -1,4 +1,5 @@
 import '../models/transaction.dart';
+import '../utilities/functions.dart';
 
 enum AiIntentType {
   addTransaction,
@@ -211,7 +212,7 @@ class AiTransactionDraft {
       amount: amount,
       categoryId: categoryId!,
       accountId: accountId!,
-      date: date,
+      date: UtilityFunction.withTimeOf(date, DateTime.now()),
       isExpense: isExpense,
       isRecurring: isRecurring,
     );

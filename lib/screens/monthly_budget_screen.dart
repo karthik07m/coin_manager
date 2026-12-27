@@ -21,15 +21,18 @@ class MonthlyBudgetScreen extends StatefulWidget {
 class _MonthlyBudgetScreenState extends State<MonthlyBudgetScreen> {
   DateTime _selectedMonth = DateTime.now();
   Future<void>? _loadFuture;
-  bool _didStartInitialLoad = false;
+  bool _wasVisible = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_didStartInitialLoad) return;
-
-    _didStartInitialLoad = true;
-    _loadFuture = _fetchData(context, _selectedMonth);
+    // Reload each time the tab reappears: other screens share the transaction
+    // list and may have loaded another month into it.
+    final visible = TickerMode.of(context);
+    if (visible && !_wasVisible) {
+      _loadFuture = _fetchData(context, _selectedMonth);
+    }
+    _wasVisible = visible;
   }
 
   Future<void> _fetchData(BuildContext context, DateTime month) async {
@@ -265,13 +268,19 @@ class _MonthlyBudgetScreenState extends State<MonthlyBudgetScreen> {
                       ],
                     ),
                     const SizedBox(height: AppDimensions.spacing20),
-                    // Quick Stats
-                    QuickStatsWidget(
-                      selectedMonth: _selectedMonth,
-                      onTap: () => _openBudgetEditor(),
-                    ),
-
-                    const SizedBox(height: AppDimensions.spacing24),
+                    // Quick Stats. Without a budget the overview below already
+                    // says so, and offers to set one.
+                    if (context
+                            .watch<MonthlyBudgetProvider>()
+                            .effectiveTotalBudget(
+                                BudgetPeriod.keyFor(_selectedMonth)) >
+                        0) ...[
+                      QuickStatsWidget(
+                        selectedMonth: _selectedMonth,
+                        onTap: () => _openBudgetEditor(),
+                      ),
+                      const SizedBox(height: AppDimensions.spacing24),
+                    ],
 
                     // Budget Overview with all categories
                     BudgetOverviewWidget(

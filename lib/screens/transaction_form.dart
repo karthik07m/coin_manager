@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -309,7 +310,7 @@ class TransactionFormState extends State<TransactionForm> {
     setState(() {
       _amountExpression = _formatAmountForDisplay(draft.amount);
       _titleController.text = draft.title;
-      _selectedDate = draft.date;
+      _selectedDate = UtilityFunction.withTimeOf(draft.date, DateTime.now());
       final categoryId = draft.categoryId;
       if (categoryId != null && categoryMap[categoryId]?.isExpense == _isExpense) {
         selectedCategory = categoryId;
@@ -425,7 +426,8 @@ class TransactionFormState extends State<TransactionForm> {
               _formatAmountForDisplay(result['amount'] as double);
         }
         if (result['date'] != null) {
-          _selectedDate = result['date'] as DateTime;
+          _selectedDate = UtilityFunction.withTimeOf(
+              result['date'] as DateTime, _selectedDate);
         }
       });
     }
@@ -636,10 +638,29 @@ class TransactionFormState extends State<TransactionForm> {
       firstDate: DateTime(2015, 8),
       lastDate: DateTime(2101),
     );
-    if (picked != null && picked != _selectedDate) {
+    if (picked != null) {
       HapticFeedback.selectionClick();
       setState(() {
-        _selectedDate = picked;
+        _selectedDate = UtilityFunction.withTimeOf(picked, _selectedDate);
+      });
+    }
+  }
+
+  Future<void> _selectTime(BuildContext context) async {
+    final use24Hour = context.read<SettingsProvider>().use24HourFormat;
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(_selectedDate),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: use24Hour),
+        child: child!,
+      ),
+    );
+    if (picked != null) {
+      HapticFeedback.selectionClick();
+      setState(() {
+        _selectedDate = DateTime(_selectedDate.year, _selectedDate.month,
+            _selectedDate.day, picked.hour, picked.minute);
       });
     }
   }
@@ -1713,7 +1734,9 @@ class TransactionFormState extends State<TransactionForm> {
                                       ),
                                       const SizedBox(height: 8),
                                       Row(children: [
-                                        Expanded(child: _buildDateChip())
+                                        Expanded(child: _buildDateChip()),
+                                        const SizedBox(width: 8),
+                                        Expanded(child: _buildTimeChip()),
                                       ]),
                                       const SizedBox(height: 8),
                                       // Wrap rather than Row: the labelled chips fit one line
@@ -1756,14 +1779,17 @@ class TransactionFormState extends State<TransactionForm> {
                                                 label: 'Loans & repayments',
                                                 onTap: _showLoanOptions,
                                               ),
-                                            _buildIconChip(
-                                              icon: _receiptImagePath != null
-                                                  ? Icons.receipt_long
-                                                  : Icons.receipt_long_outlined,
-                                              active: _receiptImagePath != null,
-                                              label: 'Receipt',
-                                              onTap: _showReceiptOptions,
-                                            ),
+                                            // Photos and text recognition
+                                            // need the phone's file system.
+                                            if (!kIsWeb)
+                                              _buildIconChip(
+                                                icon: _receiptImagePath != null
+                                                    ? Icons.receipt_long
+                                                    : Icons.receipt_long_outlined,
+                                                active: _receiptImagePath != null,
+                                                label: 'Receipt',
+                                                onTap: _showReceiptOptions,
+                                              ),
                                           ],
                                         ),
                                       ),
@@ -2161,6 +2187,19 @@ class TransactionFormState extends State<TransactionForm> {
         color: Theme.of(context).colorScheme.primary,
       ),
       label: label,
+    );
+  }
+
+  Widget _buildTimeChip() {
+    return _pickerChip(
+      onTap: () => _selectTime(context),
+      leading: Icon(
+        Icons.schedule_rounded,
+        size: 18,
+        color: Theme.of(context).colorScheme.primary,
+      ),
+      label: UtilityFunction.formatTime(_selectedDate,
+          use24Hour: context.watch<SettingsProvider>().use24HourFormat),
     );
   }
 
