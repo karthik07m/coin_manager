@@ -7,7 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 class PrivacyPolicyScreen extends StatelessWidget {
   static const routeName = '/privacy-policy';
   static final Uri policyUrl =
-      Uri.parse('https://karthik07m.github.io/coinly/privacy.html');
+      Uri.parse('https://coinlybudget.com/privacy.html');
 
   const PrivacyPolicyScreen({super.key});
 
@@ -41,7 +41,7 @@ Receipts, voice and app lock
 Receipt text is read on your device. Voice input uses your phone's speech service. Biometric unlock is handled by your device.
 
 Contact
-karthik07m@gmail.com
+support@coinlybudget.com
 ''',
               style: TextStyle(fontSize: 16, height: 1.5),
             ),

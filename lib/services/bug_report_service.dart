@@ -9,7 +9,7 @@ class BugReportService {
 
   BugReportService._internal();
 
-  static const String _supportEmail = 'karthik07m@gmail.com';
+  static const String _supportEmail = 'support@coinlybudget.com';
 
   Future<void> sendBugReport() async {
     final PackageInfo packageInfo = await PackageInfo.fromPlatform();

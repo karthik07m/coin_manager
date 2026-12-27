@@ -2,7 +2,7 @@
 
 **Effective Date: September 14, 2026**
 
-The published version of this policy is at https://karthik07m.github.io/privacy.html and is the one that applies. This file mirrors it.
+The published version of this policy is at https://coinlybudget.com/privacy.html and is the one that applies. This file mirrors it.
 
 This Privacy Policy explains how the Coinly mobile app ("Coinly", "the App", "we", "us") handles your information, including information received from Google APIs.
 
@@ -45,7 +45,7 @@ To apply a monthly limit, the App creates an anonymous Supabase account on first
 Data sent to cloud features is encrypted in transit using HTTPS. On-device data is protected by your device's security and Coinly's optional App Lock.
 
 ## 7. Your Choices and Deletion
-You can use Coinly without cloud features, delete on-device data by clearing app data or uninstalling, delete Drive backups from Google Drive, and request deletion of your anonymous AI usage record by emailing karthik07m@gmail.com.
+You can use Coinly without cloud features, delete on-device data by clearing app data or uninstalling, delete Drive backups from Google Drive, and request deletion of your anonymous AI usage record by emailing support@coinlybudget.com.
 
 ## 8. Children
 Coinly is not directed to children under 13, and we do not knowingly collect their personal information.
@@ -54,4 +54,4 @@ Coinly is not directed to children under 13, and we do not knowingly collect the
 We may update this policy and will post changes with a new effective date.
 
 ## 10. Contact Us
-karthik07m@gmail.com
+support@coinlybudget.com

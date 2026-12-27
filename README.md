@@ -3,7 +3,7 @@
 Coinly is a private, offline-first budget and expense tracker for Android, built with Flutter. Financial records are stored on the device; data leaves the phone only when the user turns on a cloud feature (the AI assistant or Google Drive backup).
 
 - Google Play: https://play.google.com/store/apps/details?id=com.budget.coinly
-- Website and privacy policy: https://karthik07m.github.io/coinly/
+- Website and privacy policy: https://coinlybudget.com/
 
 ## Features
 
@@ -135,4 +135,4 @@ Never commit `key.properties` or the keystore; both are ignored by git.
 
 ## Privacy
 
-See [PRIVACY_POLICY.md](PRIVACY_POLICY.md) or the published policy at https://karthik07m.github.io/coinly/privacy.html.
+See [PRIVACY_POLICY.md](PRIVACY_POLICY.md) or the published policy at https://coinlybudget.com/privacy.html.
