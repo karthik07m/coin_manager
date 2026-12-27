@@ -136,7 +136,8 @@ void main() {
     await tester.pumpWidget(card(now));
     await tester.pump(const Duration(seconds: 1));
     final last = DateFormat('MMMM').format(DateTime(now.year, now.month - 1));
-    expect(find.text('vs all of $last'), findsOneWidget);
+    // Same days, not the whole month.
+    expect(find.textContaining('vs $last 1'), findsOneWidget);
   });
 
   test('last month\'s total follows later edits', () async {
@@ -153,9 +154,9 @@ void main() {
           amount: 10,
           categoryId: 1,
           accountId: 1,
-          date: DateTime(2026, 11, 5),
+          date: DateTime(2020, 11, 5),
           isExpense: true));
-      await provider.loadPreviousMonthExpenses(DateTime(2026, 12));
+      await provider.loadPreviousMonthExpenses(DateTime(2020, 12));
       expect(provider.previousMonthExpenses, total);
     }
   });

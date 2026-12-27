@@ -85,6 +85,8 @@ class _HomePageState extends State<HomePage> {
       transactionProvider.loadUpcomingTransactions(),
       // Previous month for comparison
       transactionProvider.loadPreviousMonthExpenses(month),
+      if (UtilityFunction.isFutureMonth(month))
+        transactionProvider.loadScheduledTransactions(month),
     ]);
   }
 
@@ -94,7 +96,10 @@ class _HomePageState extends State<HomePage> {
       backgroundColor: context.appBackground,
       body: Consumer2<TransactionProvider, SettingsProvider>(
         builder: (context, transactionProvider, settingsProvider, child) {
-          final transactions = transactionProvider.transactions;
+          // A month that hasn't started has only scheduled entries to show.
+          final transactions = UtilityFunction.isFutureMonth(_selectedMonth)
+              ? transactionProvider.transactionsWithScheduled
+              : transactionProvider.transactions;
 
           // Calculate totals — scoped to the selected month. The provider's
           // transaction list is shared across tabs and may hold a wider range

@@ -1,3 +1,5 @@
+import 'dart:math' show pow;
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:table_calendar/table_calendar.dart';
@@ -5,11 +7,11 @@ import 'package:intl/intl.dart';
 import '../providers/transaction_provider.dart';
 import '../providers/settings_provider.dart';
 import '../providers/category_provider.dart';
-import '../providers/account_provider.dart';
-import '../models/transaction.dart';
 import '../utilities/constants.dart';
 import '../utilities/theme_helper.dart';
 import '../utilities/functions.dart';
+import '../widgets/transaction_item.dart';
+import 'transaction_form.dart';
 
 /// Years the calendar covers. Home's month picker stops at the same ones,
 /// because TableCalendar breaks when opened outside its range.
@@ -31,7 +33,7 @@ class CalendarExpenseScreen extends StatefulWidget {
 class _CalendarExpenseScreenState extends State<CalendarExpenseScreen>
     with TickerProviderStateMixin {
   late DateTime _focusedDay;
-  late DateTime _selectedDay;
+  bool _wasVisible = true; // initState does the first load
   late AnimationController _animationController;
   late Animation<double> _fadeAnimation;
 
@@ -39,7 +41,6 @@ class _CalendarExpenseScreenState extends State<CalendarExpenseScreen>
   void initState() {
     super.initState();
     _focusedDay = widget.selectedMonth;
-    _selectedDay = DateTime.now();
 
     _animationController = AnimationController(
       vsync: this,
@@ -61,6 +62,19 @@ class _CalendarExpenseScreenState extends State<CalendarExpenseScreen>
     });
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Editing an entry opens a full page over this one; pick up the change.
+    final visible = TickerMode.of(context);
+    if (visible && !_wasVisible) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _loadMonthData(_focusedDay);
+      });
+    }
+    _wasVisible = visible;
+  }
+
   void _loadMonthData(DateTime month) {
     final transactionProvider =
         Provider.of<TransactionProvider>(context, listen: false);
@@ -72,6 +86,7 @@ class _CalendarExpenseScreenState extends State<CalendarExpenseScreen>
       startDate: startDate,
       endDate: endDate,
     );
+    transactionProvider.loadScheduledTransactions(month);
   }
 
   @override
@@ -84,10 +99,12 @@ class _CalendarExpenseScreenState extends State<CalendarExpenseScreen>
       double amount, double maxAmount, BuildContext context) {
     if (amount == 0) return Colors.transparent;
 
-    final intensity = (amount / maxAmount).clamp(0.0, 1.0);
+    // Curved, not linear: next to one rent-sized day, $10 and $200 would
+    // otherwise be the same pale tint.
+    final intensity = pow((amount / maxAmount).clamp(0.0, 1.0), 0.4).toDouble();
 
     return Color.lerp(
-      AppColors.negative.withValues(alpha: 0.2),
+      AppColors.negative.withValues(alpha: 0.12),
       AppColors.negative,
       intensity,
     )!;
@@ -99,16 +116,22 @@ class _CalendarExpenseScreenState extends State<CalendarExpenseScreen>
     return UtilityFunction.formatCompactMoney(amount, symbol: '');
   }
 
-  void _showDayDetails(DateTime day, List<Transaction> transactions) {
+  void _showDayDetails(DateTime day) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (context) => _DayDetailsSheet(
-        day: day,
-        transactions: transactions,
-      ),
+      builder: (context) => _DayDetailsSheet(day: day),
     );
+  }
+
+  /// The middle spending day, which one rent payment can't drag upwards.
+  static double _typicalDay(Iterable<double> days) {
+    final sorted = days.toList()..sort();
+    final middle = sorted.length ~/ 2;
+    return sorted.length.isOdd
+        ? sorted[middle]
+        : (sorted[middle - 1] + sorted[middle]) / 2;
   }
 
   @override
@@ -135,40 +158,44 @@ class _CalendarExpenseScreenState extends State<CalendarExpenseScreen>
           final transactionsByDay =
               transactionProvider.getTransactionsByDay(_focusedDay);
 
-          // Calculate max expense for color intensity
-          double maxExpense = 0;
-          transactionsByDay.forEach((day, transactions) {
-            final dayExpense = transactions
-                .where((t) => t.isExpense && !t.excludedFromTotals)
-                .fold(0.0, (sum, t) => sum + transactionProvider.baseAmount(t));
-            if (dayExpense > maxExpense) maxExpense = dayExpense;
-          });
+          final isFuture = UtilityFunction.isFutureMonth(_focusedDay);
+          final now = DateTime.now();
+          final tomorrow = DateTime(now.year, now.month, now.day + 1);
 
-          // Calculate monthly stats
+          // Scheduled entries show on their day, but only count in a month
+          // that hasn't started; otherwise the totals match Home's.
+          final expensesByDay = <DateTime, double>{};
+          double totalIncome = 0;
           double totalExpenses = 0;
-          int daysWithTransactions = 0;
-          DateTime? highestDay;
-          double highestAmount = 0;
-
           transactionsByDay.forEach((day, transactions) {
-            final dayExpense = transactions
-                .where((t) => t.isExpense && !t.excludedFromTotals)
-                .fold(0.0, (sum, t) => sum + transactionProvider.baseAmount(t));
-            totalExpenses += dayExpense;
-            if (dayExpense > 0) daysWithTransactions++;
-            if (dayExpense > highestAmount) {
-              highestAmount = dayExpense;
-              highestDay = day;
+            final counts = isFuture || day.isBefore(tomorrow);
+            for (final t in transactions) {
+              if (t.excludedFromTotals) continue;
+              final amount = transactionProvider.baseAmount(t);
+              if (t.isExpense) {
+                expensesByDay[day] = (expensesByDay[day] ?? 0) + amount;
+                if (counts) totalExpenses += amount;
+              } else if (counts) {
+                totalIncome += amount;
+              }
             }
           });
-
-          final avgDaily = daysWithTransactions > 0
-              ? totalExpenses / daysWithTransactions
-              : 0;
+          final spent = Map.of(expensesByDay)
+            ..removeWhere((day, _) => !isFuture && !day.isBefore(tomorrow));
+          DateTime? highestDay;
+          for (final MapEntry(key: day, value: amount) in spent.entries) {
+            if (highestDay == null || amount > spent[highestDay]!) {
+              highestDay = day;
+            }
+          }
+          final maxExpense = highestDay == null ? 0.0 : spent[highestDay]!;
+          final overspent = totalExpenses - totalIncome >= 0.005;
 
           final currencySymbol =
               Provider.of<SettingsProvider>(context, listen: false)
                   .currencySymbol;
+          String money(double amount) => UtilityFunction.addCommaWithSign(amount,
+              currencySymbol: currencySymbol);
 
           return FadeTransition(
             opacity: _fadeAnimation,
@@ -192,8 +219,6 @@ class _CalendarExpenseScreenState extends State<CalendarExpenseScreen>
                       firstDay: DateTime(firstCalendarYear),
                       lastDay: DateTime(lastCalendarYear, 12, 31),
                       focusedDay: _focusedDay,
-                      selectedDayPredicate: (day) =>
-                          isSameDay(_selectedDay, day),
                       calendarFormat: CalendarFormat.month,
                       rowHeight: 64,
                       startingDayOfWeek: StartingDayOfWeek.sunday,
@@ -224,18 +249,6 @@ class _CalendarExpenseScreenState extends State<CalendarExpenseScreen>
                         ),
                       ),
                       calendarStyle: CalendarStyle(
-                        todayDecoration: BoxDecoration(
-                          color: context.appAccent.withValues(alpha: 0.3),
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: context.appAccent,
-                            width: 2,
-                          ),
-                        ),
-                        selectedDecoration: BoxDecoration(
-                          color: context.appAccent,
-                          shape: BoxShape.circle,
-                        ),
                         defaultTextStyle: AppTextStyles.bodyMedium.copyWith(
                           color: context.textPrimary,
                         ),
@@ -247,75 +260,45 @@ class _CalendarExpenseScreenState extends State<CalendarExpenseScreen>
                         ),
                       ),
                       calendarBuilders: CalendarBuilders(
-                        defaultBuilder: (context, day, focusedDay) {
-                          final dayExpense =
-                              transactionProvider.getDayExpenses(day);
-                          final color =
-                              _getExpenseColor(dayExpense, maxExpense, context);
-
+                        prioritizedBuilder: (context, day, focusedDay) {
+                          // Days of the months either side keep the plain
+                          // greyed style, today included.
+                          if (day.month != focusedDay.month) {
+                            return Center(
+                              child: Text(
+                                '${day.day}',
+                                style: AppTextStyles.bodyMedium.copyWith(
+                                  color: context.textSecondary
+                                      .withValues(alpha: 0.5),
+                                ),
+                              ),
+                            );
+                          }
+                          final key = DateTime(day.year, day.month, day.day);
+                          final expense = expensesByDay[key] ?? 0;
                           return _buildDayCell(
                             day,
-                            dayExpense,
-                            color,
-                            false,
-                            false,
-                            transactionsByDay[
-                                        DateTime(day.year, day.month, day.day)]
-                                    ?.isNotEmpty ??
-                                false,
-                            currencySymbol,
-                          );
-                        },
-                        todayBuilder: (context, day, focusedDay) {
-                          final dayExpense =
-                              transactionProvider.getDayExpenses(day);
-                          final color =
-                              _getExpenseColor(dayExpense, maxExpense, context);
-
-                          return _buildDayCell(
-                            day,
-                            dayExpense,
-                            color,
-                            true,
-                            false,
-                            transactionsByDay[
-                                        DateTime(day.year, day.month, day.day)]
-                                    ?.isNotEmpty ??
-                                false,
-                            currencySymbol,
-                          );
-                        },
-                        selectedBuilder: (context, day, focusedDay) {
-                          final dayExpense =
-                              transactionProvider.getDayExpenses(day);
-                          final color =
-                              _getExpenseColor(dayExpense, maxExpense, context);
-
-                          return _buildDayCell(
-                            day,
-                            dayExpense,
-                            color,
-                            false,
-                            true,
-                            transactionsByDay[
-                                        DateTime(day.year, day.month, day.day)]
-                                    ?.isNotEmpty ??
-                                false,
+                            expense,
+                            // Scheduled days stay unfilled: not spent yet.
+                            key.isBefore(tomorrow)
+                                ? _getExpenseColor(expense, maxExpense, context)
+                                : null,
+                            isSameDay(day, now),
+                            transactionsByDay.containsKey(key),
                             currencySymbol,
                           );
                         },
                       ),
-                      onDaySelected: (selectedDay, focusedDay) {
-                        setState(() {
-                          _selectedDay = selectedDay;
-                          _focusedDay = focusedDay;
-                        });
-
-                        final transactions = transactionProvider
-                            .getTransactionsForDay(selectedDay);
-                        if (transactions.isNotEmpty) {
-                          _showDayDetails(selectedDay, transactions);
+                      onDaySelected: (day, _) {
+                        if (day.month == _focusedDay.month) {
+                          _showDayDetails(day);
+                          return;
                         }
+                        // A greyed day: go to its month.
+                        setState(() {
+                          _focusedDay = DateTime(day.year, day.month);
+                        });
+                        _loadMonthData(_focusedDay);
                       },
                       onPageChanged: (focusedDay) {
                         setState(() {
@@ -346,52 +329,58 @@ class _CalendarExpenseScreenState extends State<CalendarExpenseScreen>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Monthly Summary',
+                          isFuture ? 'Scheduled so far' : 'Monthly Summary',
                           style: AppTextStyles.h3.copyWith(
                             color: context.textPrimary,
                             fontWeight: FontWeight.bold,
                           ),
                         ),
                         const SizedBox(height: AppDimensions.spacing16),
-                        _buildSummaryRow(
-                          context,
-                          'Total Expenses',
-                          UtilityFunction.addCommaWithSign(
-                            totalExpenses,
-                            currencySymbol:
-                                Provider.of<SettingsProvider>(context)
-                                    .currencySymbol,
-                          ),
-                          Icons.trending_down,
-                          AppColors.negative,
-                        ),
-                        const SizedBox(height: AppDimensions.spacing12),
-                        _buildSummaryRow(
-                          context,
-                          'Average on days you spent',
-                          UtilityFunction.addCommaWithSign(
-                            avgDaily.toDouble(),
-                            currencySymbol:
-                                Provider.of<SettingsProvider>(context)
-                                    .currencySymbol,
-                          ),
-                          Icons.calendar_today,
-                          context.appAccent,
-                        ),
-                        if (highestDay != null) ...[
+                        if (totalIncome == 0 && totalExpenses == 0)
+                          Text(
+                            isFuture
+                                ? 'Nothing scheduled yet'
+                                : 'Nothing recorded this month',
+                            style: AppTextStyles.bodyMedium
+                                .copyWith(color: context.textSecondary),
+                          )
+                        else ...[
+                          _buildSummaryRow(context, 'Income',
+                              money(totalIncome), Icons.south_west_rounded,
+                              AppColors.positive),
+                          const SizedBox(height: AppDimensions.spacing12),
+                          _buildSummaryRow(context, 'Expenses',
+                              money(totalExpenses), Icons.north_east_rounded,
+                              AppColors.negative),
                           const SizedBox(height: AppDimensions.spacing12),
                           _buildSummaryRow(
-                            context,
-                            'Highest Day (${DateFormat('MMM d').format(highestDay!)})',
-                            UtilityFunction.addCommaWithSign(
-                              highestAmount,
-                              currencySymbol:
-                                  Provider.of<SettingsProvider>(context)
-                                      .currencySymbol,
-                            ),
-                            Icons.arrow_upward,
-                            AppColors.negative,
-                          ),
+                              context,
+                              isFuture
+                                  ? (overspent
+                                      ? 'Expected shortfall'
+                                      : 'Expected left')
+                                  : (overspent ? 'Overspent' : 'Left'),
+                              money((totalIncome - totalExpenses).abs()),
+                              Icons.account_balance_wallet_outlined,
+                              overspent
+                                  ? AppColors.negative
+                                  : context.textPrimary),
+                        ],
+                        if (highestDay != null) ...[
+                          const Divider(height: AppDimensions.spacing32),
+                          _buildSummaryRow(
+                              context,
+                              'Biggest day (${DateFormat('MMM d').format(highestDay)})',
+                              money(maxExpense),
+                              Icons.arrow_upward,
+                              context.textPrimary),
+                          const SizedBox(height: AppDimensions.spacing12),
+                          _buildSummaryRow(
+                              context,
+                              'Typical spending day',
+                              money(_typicalDay(spent.values)),
+                              Icons.calendar_today,
+                              context.textPrimary),
                         ],
                       ],
                     ),
@@ -410,22 +399,16 @@ class _CalendarExpenseScreenState extends State<CalendarExpenseScreen>
   Widget _buildDayCell(
     DateTime day,
     double expense,
-    Color backgroundColor,
+    Color? backgroundColor,
     bool isToday,
-    bool isSelected,
     bool hasTransactions,
     String currencySymbol,
   ) {
-    // Pale tints sit close to the page colour, so white text only works on
-    // the stronger ones.
+    // Whichever of black and white reads better on this tint.
     final Color textColor;
-    if (isSelected) {
-      textColor = Theme.of(context).colorScheme.onPrimary;
-    } else if (expense > 0) {
+    if (expense > 0 && backgroundColor != null) {
       final cell = Color.alphaBlend(backgroundColor, context.appSurfaceLight);
-      textColor = ThemeData.estimateBrightnessForColor(cell) == Brightness.dark
-          ? Colors.white
-          : Colors.black;
+      textColor = cell.computeLuminance() > 0.179 ? Colors.black : Colors.white;
     } else {
       textColor = context.textPrimary;
     }
@@ -433,9 +416,7 @@ class _CalendarExpenseScreenState extends State<CalendarExpenseScreen>
     return Container(
       margin: const EdgeInsets.all(2),
       decoration: BoxDecoration(
-        color: isSelected
-            ? context.appAccent
-            : (expense > 0 ? backgroundColor : Colors.transparent),
+        color: backgroundColor,
         borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
         border: isToday
             ? Border.all(
@@ -453,7 +434,7 @@ class _CalendarExpenseScreenState extends State<CalendarExpenseScreen>
               style: AppTextStyles.bodyMedium.copyWith(
                 color: textColor,
                 fontWeight:
-                    isToday || isSelected ? FontWeight.bold : FontWeight.normal,
+                    isToday ? FontWeight.bold : FontWeight.normal,
                 fontSize: 14,
               ),
             ),
@@ -474,7 +455,7 @@ class _CalendarExpenseScreenState extends State<CalendarExpenseScreen>
                   ),
                 ),
               )
-            else if (hasTransactions && !isSelected)
+            else if (hasTransactions)
               Container(
                 margin: const EdgeInsets.only(top: 2),
                 width: 4,
@@ -535,19 +516,16 @@ class _CalendarExpenseScreenState extends State<CalendarExpenseScreen>
 // Day Details Bottom Sheet
 class _DayDetailsSheet extends StatelessWidget {
   final DateTime day;
-  final List<Transaction> transactions;
 
-  const _DayDetailsSheet({
-    required this.day,
-    required this.transactions,
-  });
+  const _DayDetailsSheet({required this.day});
 
   @override
   Widget build(BuildContext context) {
     final categoryProvider = Provider.of<CategoryProvider>(context);
     final settingsProvider = Provider.of<SettingsProvider>(context);
-    final txProvider =
-        Provider.of<TransactionProvider>(context, listen: false);
+    // Watched, so an entry edited from here is up to date on the way back.
+    final txProvider = context.watch<TransactionProvider>();
+    final transactions = txProvider.getTransactionsForDay(day);
 
     final totalExpenses = transactions
         .where((t) => t.isExpense && !t.excludedFromTotals)
@@ -621,118 +599,48 @@ class _DayDetailsSheet extends StatelessWidget {
 
               // Transactions List
               Expanded(
-                child: ListView.builder(
-                  controller: scrollController,
-                  padding: const EdgeInsets.all(AppDimensions.spacing16),
-                  itemCount: transactions.length,
-                  itemBuilder: (context, index) {
-                    final transaction = transactions[index];
-                    // Rows show the account's own currency; totals convert.
-                    final currencyCode = Provider.of<AccountProvider>(context,
-                                listen: false)
-                            .getAccountById(transaction.accountId)
-                            ?.currency ??
-                        '';
-                    final category = categoryProvider.categories.firstWhere(
-                      (c) => c.id == transaction.categoryId,
-                      orElse: () => categoryProvider.categories.first,
-                    );
-
-                    return Container(
-                      margin: const EdgeInsets.only(
-                          bottom: AppDimensions.spacing12),
-                      padding: const EdgeInsets.all(AppDimensions.spacing12),
-                      decoration: BoxDecoration(
-                        color: context.appBackground,
-                        borderRadius:
-                            BorderRadius.circular(AppDimensions.radiusMedium),
-                        border: Border.all(
-                          color: (transaction.isTransfer
-                                  ? context.appAccent
-                                  : (transaction.isExpense
-                                      ? AppColors.negative
-                                      : AppColors.positive))
-                              .withValues(alpha: 0.2),
-                          width: 1,
-                        ),
-                      ),
-                      child: Row(
+                child: transactions.isEmpty
+                    ? ListView(
+                        controller: scrollController,
+                        padding: const EdgeInsets.all(AppDimensions.spacing32),
                         children: [
-                          // Category Icon
-                          Container(
-                            padding: const EdgeInsets.all(8),
-                            decoration: BoxDecoration(
-                              color: (transaction.isTransfer
-                                      ? context.appAccent
-                                      : category.color)
-                                  .withValues(alpha: 0.15),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: transaction.isTransfer
-                                ? Icon(
-                                    Icons.swap_horiz_rounded,
-                                    size: 24,
-                                    color: context.appAccent,
-                                  )
-                                : Image.asset(
-                                    category.icon,
-                                    width: 24,
-                                    height: 24,
-                                  ),
-                          ),
-                          const SizedBox(width: AppDimensions.spacing12),
-
-                          // Transaction Details
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  transaction.isTransfer
-                                      ? 'Transfer'
-                                      : (transaction.title.isEmpty
-                                          ? category.name
-                                          : transaction.title),
-                                  style: AppTextStyles.bodyMedium.copyWith(
-                                    color: context.textPrimary,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  transaction.isTransfer
-                                      ? 'Account Transfer'
-                                      : category.name,
-                                  style: AppTextStyles.caption.copyWith(
-                                    color: context.textSecondary,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-
-                          // Amount
                           Text(
-                            UtilityFunction.addCommaWithSign(
-                              transaction.amount,
-                              currencySymbol: currencyCode.isEmpty
-                                  ? settingsProvider.currencySymbol
-                                  : currencySymbolForCode(currencyCode),
-                            ),
-                            style: AppTextStyles.bodyLarge.copyWith(
-                              color: transaction.isTransfer
-                                  ? context.textSecondary
-                                  : (transaction.isExpense
-                                      ? AppColors.negative
-                                      : AppColors.positive),
-                              fontWeight: FontWeight.bold,
+                            day.isAfter(DateTime.now())
+                                ? 'Nothing scheduled for this day'
+                                : 'Nothing recorded on this day',
+                            textAlign: TextAlign.center,
+                            style: AppTextStyles.bodyMedium
+                                .copyWith(color: context.textSecondary),
+                          ),
+                          const SizedBox(height: AppDimensions.spacing12),
+                          Center(
+                            child: TextButton.icon(
+                              onPressed: () => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => TransactionForm(date: day),
+                                ),
+                              ),
+                              icon: const Icon(Icons.add_rounded),
+                              label: const Text('Add transaction'),
                             ),
                           ),
                         ],
+                      )
+                    : ListView.builder(
+                        controller: scrollController,
+                        padding: const EdgeInsets.all(AppDimensions.spacing16),
+                        itemCount: transactions.length,
+                        itemBuilder: (context, index) {
+                          final transaction = transactions[index];
+                          return TransactionItem(
+                            transaction,
+                            categoryProvider
+                                .categoryMap[transaction.categoryId],
+                            key: ValueKey(transaction.id),
+                          );
+                        },
                       ),
-                    );
-                  },
-                ),
               ),
             ],
           ),

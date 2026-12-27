@@ -50,7 +50,11 @@ class TransactionForm extends StatefulWidget {
   /// flash an empty "Add Transaction" while it expands open. pushNamed
   /// callers pass the id as the route argument instead.
   final Transaction? transaction;
-  const TransactionForm({super.key, this.template, this.transaction});
+
+  /// Day a new transaction starts on; today when null.
+  final DateTime? date;
+  const TransactionForm(
+      {super.key, this.template, this.transaction, this.date});
 
   @override
   TransactionFormState createState() => TransactionFormState();
@@ -110,6 +114,10 @@ class TransactionFormState extends State<TransactionForm> {
         Provider.of<CategoryProvider>(context, listen: false);
     final accountProvider =
         Provider.of<AccountProvider>(context, listen: false);
+
+    if (widget.date != null) {
+      _selectedDate = UtilityFunction.withTimeOf(widget.date!, DateTime.now());
+    }
 
     final initial = widget.transaction;
     if (initial != null) {

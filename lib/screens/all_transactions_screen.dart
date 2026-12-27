@@ -30,6 +30,9 @@ class AllTransactionsScreen extends StatefulWidget {
   /// Several at once, for a chart total or its "others" slice.
   final Set<int>? initialCategoryIds;
   final Set<int>? initialAccountIds;
+
+  /// True for expenses only, false for income only, null for both.
+  final bool? initialIsExpense;
   final bool hideFiltersInitially;
 
   const AllTransactionsScreen({
@@ -40,16 +43,18 @@ class AllTransactionsScreen extends StatefulWidget {
     this.initialAccountId,
     this.initialCategoryIds,
     this.initialAccountIds,
+    this.initialIsExpense,
     this.hideFiltersInitially = false,
   });
 
-  /// Opens [month]'s transactions from a chart, limited to the given
-  /// categories or accounts. Null means all of them.
+  /// Opens [month]'s transactions, limited to the given categories, accounts
+  /// or type. Null means all of them.
   static Future<void> openMonth(
     BuildContext context,
     DateTime month, {
     Set<int>? categoryIds,
     Set<int>? accountIds,
+    bool? isExpense,
   }) {
     // One id uses the ordinary filter, which can name it and show a balance.
     int? single(Set<int>? ids) => ids?.length == 1 ? ids!.first : null;
@@ -66,7 +71,10 @@ class AllTransactionsScreen extends StatefulWidget {
           initialAccountId: single(accountIds),
           initialCategoryIds: several(categoryIds),
           initialAccountIds: several(accountIds),
-          hideFiltersInitially: true,
+          initialIsExpense: isExpense,
+          // The totals in the header don't say one type is missing; the
+          // filter bar does.
+          hideFiltersInitially: isExpense == null,
         ),
         transitionsBuilder: (context, animation, secondaryAnimation, child) {
           final slideCurve = CurvedAnimation(
@@ -160,6 +168,7 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
 
     _categoryIds = widget.initialCategoryIds;
     _accountIds = widget.initialAccountIds;
+    _isExpenseFilter = widget.initialIsExpense;
 
     // Hide filters initially if requested (e.g., when coming from drill-down)
     _filtersHiddenByUser = widget.hideFiltersInitially;

@@ -703,7 +703,8 @@ class TransactionProvider extends ChangeNotifier {
     await _dbHelper.insertTransaction(newTransaction);
   }
 
-  /// Fetch previous month's total expenses for comparison
+  /// Previous month's expenses for comparison. The month in progress is
+  /// compared with the same days, or its first weeks always look thrifty.
   Future<void> loadPreviousMonthExpenses(DateTime currentMonth) async {
     final prevMonth = DateTime(
       currentMonth.month == 1 ? currentMonth.year - 1 : currentMonth.year,
@@ -712,7 +713,13 @@ class TransactionProvider extends ChangeNotifier {
     );
 
     final startDate = DateTime(prevMonth.year, prevMonth.month, 1);
-    final endDate = DateTime(prevMonth.year, prevMonth.month + 1, 0);
+    final now = DateTime.now();
+    var endDate = DateTime(prevMonth.year, prevMonth.month + 1, 0);
+    if (currentMonth.year == now.year &&
+        currentMonth.month == now.month &&
+        now.day < endDate.day) {
+      endDate = DateTime(prevMonth.year, prevMonth.month, now.day);
+    }
 
     final transactions = await _dbHelper.getTransactionsByType(
       startDate: startDate,
@@ -744,14 +751,46 @@ class TransactionProvider extends ChangeNotifier {
         .toList();
   }
 
-  /// Group transactions by day for calendar view
+  /// Entries dated after today in the month last asked for. Kept apart from
+  /// [transactions], whose totals only count what has happened.
+  List<Transaction> _scheduled = [];
+  DateTime? _scheduledMonth;
+
+  Future<void> loadScheduledTransactions(DateTime month) async {
+    final wanted = _scheduledMonth = DateTime(month.year, month.month);
+    final now = DateTime.now();
+    final tomorrow = DateTime(now.year, now.month, now.day + 1);
+    final lastDay = DateTime(month.year, month.month + 1, 0);
+    if (lastDay.isBefore(tomorrow)) {
+      _scheduled = [];
+      return;
+    }
+    final rows = await _dbHelper.getTransactionsByType(
+      startDate: wanted.isAfter(tomorrow) ? wanted : tomorrow,
+      endDate: lastDay,
+    );
+    if (_scheduledMonth != wanted) return; // moved on to another month
+    _scheduled = rows;
+    notifyListeners();
+  }
+
+  /// [transactions] plus the scheduled entries. One just added is in both.
+  List<Transaction> get transactionsWithScheduled {
+    final loaded = {for (final t in _transactions) t.id};
+    return [
+      ..._transactions,
+      ..._scheduled.where((t) => !loaded.contains(t.id)),
+    ];
+  }
+
+  /// Group transactions by day for calendar view, scheduled ones included
   Map<DateTime, List<Transaction>> getTransactionsByDay(DateTime month) {
     final startDate = DateTime(month.year, month.month, 1);
     final endDate = DateTime(month.year, month.month + 1, 0);
 
     Map<DateTime, List<Transaction>> grouped = {};
 
-    for (var transaction in _transactions) {
+    for (var transaction in transactionsWithScheduled) {
       if (_inDays(transaction.date, startDate, endDate)) {
         final day = DateTime(
           transaction.date.year,
@@ -767,18 +806,6 @@ class TransactionProvider extends ChangeNotifier {
     }
 
     return grouped;
-  }
-
-  /// Get total expenses for a specific day
-  double getDayExpenses(DateTime day) {
-    return _transactions
-        .where((t) =>
-            t.isExpense &&
-            !t.excludedFromTotals &&
-            t.date.year == day.year &&
-            t.date.month == day.month &&
-            t.date.day == day.day)
-        .fold(0.0, (sum, t) => sum + baseAmount(t));
   }
 
   /// Twelve months starting at [startMonth] in [year], converted to the base
@@ -809,7 +836,7 @@ class TransactionProvider extends ChangeNotifier {
 
   /// Get transactions for a specific day
   List<Transaction> getTransactionsForDay(DateTime day) {
-    return _transactions
+    return transactionsWithScheduled
         .where((t) =>
             t.date.year == day.year &&
             t.date.month == day.month &&
