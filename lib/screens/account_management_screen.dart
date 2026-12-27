@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/account_provider.dart';
+import '../providers/debt_provider.dart';
 import '../models/account.dart';
 import '../utilities/constants.dart';
 import '../utilities/responsive.dart';
@@ -8,6 +9,7 @@ import '../utilities/theme_helper.dart';
 import '../utilities/functions.dart';
 import '../providers/settings_provider.dart';
 import 'account_form_screen.dart';
+import 'all_transactions_screen.dart';
 import '../widgets/transfer_sheet.dart';
 
 class AccountManagementScreen extends StatefulWidget {
@@ -93,7 +95,9 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
           final leadingCount = showCreditUsage ? 2 : 1;
 
           return context.constrainedContent(ListView.builder(
-            padding: const EdgeInsets.all(AppDimensions.spacing16),
+            // Room at the end so Add Account can't cover the last card.
+            padding: const EdgeInsets.all(AppDimensions.spacing16)
+                .copyWith(bottom: 96),
             itemCount: accounts.length + leadingCount,
             itemBuilder: (context, index) {
               if (index == 0) {
@@ -127,10 +131,11 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
     AccountProvider accountProvider,
     String currencySymbol,
   ) {
-    final netWorth = accountProvider.netWorth;
+    final loans = context.watch<DebtProvider>().netPosition;
+    final netWorth = accountProvider.netWorth + loans;
     final assets = accountProvider.totalAssets;
     final liabilities = accountProvider.totalLiabilities;
-    final netColor = netWorth >= 0 ? context.appAccent : AppColors.negative;
+    final netColor = netWorth >= 0 ? context.appAccentText : AppColors.negative;
 
     return Container(
       margin: const EdgeInsets.only(bottom: AppDimensions.spacing16),
@@ -188,13 +193,33 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
               Expanded(
                 child: _netWorthStat(
                   context,
-                  label: 'Liabilities',
+                  label: 'Cards owed',
                   value: UtilityFunction.formatMoney(liabilities,
                       symbol: currencySymbol, showDecimals: true),
                   color: AppColors.negative,
                   icon: Icons.arrow_downward_rounded,
                 ),
               ),
+              if (loans != 0) ...[
+                Container(
+                  width: 1,
+                  height: 34,
+                  color: AppColors.divider.withValues(alpha: 0.4),
+                ),
+                Expanded(
+                  child: _netWorthStat(
+                    context,
+                    label: loans < 0 ? 'Loans owed' : 'Owed to you',
+                    value: UtilityFunction.formatMoney(loans.abs(),
+                        symbol: currencySymbol, showDecimals: true),
+                    color:
+                        loans < 0 ? AppColors.negative : AppColors.positive,
+                    icon: loans < 0
+                        ? Icons.arrow_downward_rounded
+                        : Icons.arrow_upward_rounded,
+                  ),
+                ),
+              ],
             ],
           ),
         ],
@@ -341,6 +366,21 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
               color: context.textSecondary,
             ),
           ),
+          for (final card in provider.accounts)
+            if (card.isLiability &&
+                card.creditUtilization == null &&
+                card.currentBalance > 0)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  'Not counted: ${card.name.trim()}, '
+                  '${money(provider.balanceInBase(card))} owed. '
+                  'Add its limit to include it.',
+                  style: AppTextStyles.caption.copyWith(
+                    color: context.textSecondary,
+                  ),
+                ),
+              ),
         ],
       ),
     );
@@ -354,11 +394,8 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
   ) {
     final color = Color(Account.colorFromHex(account.color));
     final isLiability = account.isLiability;
-    // For credit cards with a limit set: available = limit − owed, shown as the
-    // headline figure counting down from the limit.
-    final available = account.availableCredit;
     final utilization = account.creditUtilization;
-    final hasLimit = available != null && utilization != null;
+    final isOverdrawn = !isLiability && account.currentBalance < 0;
 
     // Per-account currency: show the balance in the account's own currency,
     // with a base-currency conversion underneath when they differ.
@@ -367,7 +404,12 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
         : currencySymbolForCode(account.currency);
     final showConversion = account.currency.isNotEmpty &&
         account.currency != accountProvider.baseCurrency;
-    final headlineNative = hasLimit ? available : account.currentBalance;
+
+    void edit() => Navigator.pushNamed(
+          context,
+          AccountFormScreen.routeName,
+          arguments: account.id,
+        );
 
     return Card(
       margin: const EdgeInsets.only(bottom: AppDimensions.spacing12),
@@ -375,13 +417,17 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
         borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
       ),
       child: InkWell(
-        onTap: () {
-          Navigator.pushNamed(
-            context,
-            AccountFormScreen.routeName,
-            arguments: account.id,
-          );
-        },
+        // The same as tapping it on Home; the pencil edits.
+        onTap: () => Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => AllTransactionsScreen(
+              initialAccountId: account.id,
+              initialStartDate: DateTime(2000, 1, 1),
+              initialEndDate: DateTime.now(),
+            ),
+          ),
+        ),
         borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
         child: Padding(
           padding: const EdgeInsets.all(AppDimensions.spacing16),
@@ -436,7 +482,7 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
                                 child: Text(
                                   'Default',
                                   style: AppTextStyles.caption.copyWith(
-                                    color: context.appAccent,
+                                    color: context.appAccentText,
                                     fontWeight: FontWeight.bold,
                                     fontSize: 10,
                                   ),
@@ -447,9 +493,7 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          (isLiability && !hasLimit)
-                              ? '${account.type.label} · owed'
-                              : account.type.label,
+                          account.type.label,
                           style: AppTextStyles.caption.copyWith(
                             color: context.textSecondary,
                           ),
@@ -460,8 +504,8 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
 
                   const SizedBox(width: 8),
 
-                  // Headline figure: available credit (CC w/ limit), amount
-                  // owed (CC w/o limit), or current balance (assets).
+                  // Always what is owed on a card, as on Home; what is still
+                  // available goes with the limit below.
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
@@ -470,33 +514,25 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
                         alignment: Alignment.centerRight,
                         child: Text(
                           UtilityFunction.formatMoney(
-                            headlineNative,
+                            account.currentBalance,
                             symbol: acctSymbol,
                             showDecimals: true,
                           ),
                           maxLines: 1,
                           style: AppTextStyles.bodyLarge.copyWith(
                             fontWeight: FontWeight.bold,
-                            color: hasLimit
-                                ? (available < 0
-                                    ? AppColors.negative
-                                    : AppColors.positive)
-                                : (isLiability
-                                    ? AppColors.negative
-                                    : (account.currentBalance < 0
-                                        ? AppColors.negative
-                                        : context.textPrimary)),
+                            color: isLiability || isOverdrawn
+                                ? AppColors.negative
+                                : context.textPrimary,
                           ),
                         ),
                       ),
                       Text(
                         showConversion
-                            ? '${account.currency} · ≈ ${UtilityFunction.formatMoney(accountProvider.balanceInBase(account), symbol: currencySymbol, showDecimals: true)}'
-                            : (hasLimit
-                                ? 'available'
-                                : (isLiability
-                                    ? 'balance owed'
-                                    : 'available')),
+                            ? '${account.currency} · ≈ ${UtilityFunction.formatMoney(accountProvider.balanceInBase(account), symbol: currencySymbol, showDecimals: true)}${isLiability ? ' owed' : ''}'
+                            : isLiability
+                                ? 'owed'
+                                : (isOverdrawn ? 'overdrawn' : 'available'),
                         style: AppTextStyles.caption.copyWith(
                           color: context.textSecondary,
                           fontSize: 10,
@@ -504,11 +540,38 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
                       ),
                     ],
                   ),
+                  IconButton(
+                    tooltip: 'Edit ${account.name}',
+                    onPressed: edit,
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(Icons.edit_outlined,
+                        size: 20, color: context.textSecondary),
+                  ),
                 ],
               ),
 
+              // An account can't really open at zero and pay the rent; the
+              // money it already held was never entered.
+              if (isOverdrawn && account.initialBalance == 0)
+                TextButton.icon(
+                  onPressed: edit,
+                  style: TextButton.styleFrom(
+                    foregroundColor: context.appAccentText,
+                    padding: EdgeInsets.zero,
+                    alignment: Alignment.centerLeft,
+                  ),
+                  icon: const Icon(Icons.info_outline_rounded, size: 16),
+                  label: Text(
+                    'This account started at '
+                    '${UtilityFunction.formatMoney(0, symbol: acctSymbol)}. '
+                    'Enter your real balance',
+                    style: AppTextStyles.caption.copyWith(
+                        color: context.appAccentText, fontWeight: FontWeight.w600),
+                  ),
+                ),
+
               // Utilization bar for credit cards with a limit.
-              if (hasLimit) ...[
+              if (utilization != null) ...[
                 const SizedBox(height: 14),
                 _creditUtilizationBar(
                     context, account, utilization, acctSymbol),
@@ -524,7 +587,7 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
                     onPressed: () =>
                         showTransferSheet(context, toAccountId: account.id),
                     style: TextButton.styleFrom(
-                      foregroundColor: context.appAccent,
+                      foregroundColor: context.appAccentText,
                       backgroundColor:
                           context.appAccent.withValues(alpha: 0.10),
                       padding: const EdgeInsets.symmetric(
@@ -553,7 +616,7 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
   ) {
     final pct = utilization.clamp(0.0, 1.0);
     final over = utilization > 1.0;
-    final owed = account.currentBalance;
+    final available = account.availableCredit!;
     final limit = account.creditLimit!;
 
     final Color barColor = (over || pct >= 0.9)
@@ -574,16 +637,18 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
         ),
         const SizedBox(height: 6),
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              '${UtilityFunction.formatMoney(owed, symbol: currencySymbol, showDecimals: true)}'
-              ' of '
-              '${UtilityFunction.formatMoney(limit, symbol: currencySymbol, showDecimals: true)} used',
-              style: AppTextStyles.caption.copyWith(
-                color: context.textSecondary,
+            Expanded(
+              child: Text(
+                '${UtilityFunction.formatMoney(available, symbol: currencySymbol, showDecimals: true)}'
+                ' available of '
+                '${UtilityFunction.formatMoney(limit, symbol: currencySymbol, showDecimals: true)}',
+                style: AppTextStyles.caption.copyWith(
+                  color: context.textSecondary,
+                ),
               ),
             ),
+            const SizedBox(width: 8),
             Text(
               over ? 'Over limit' : '${(utilization * 100).round()}%',
               style: AppTextStyles.caption.copyWith(

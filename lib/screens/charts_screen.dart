@@ -11,6 +11,7 @@ import '../widgets/charts/accounts_pie_chart.dart';
 import '../widgets/net_worth_trend_chart.dart';
 import '../widgets/yearly_expenses_chart.dart';
 import '../providers/account_provider.dart';
+import '../providers/debt_provider.dart';
 import '../providers/settings_provider.dart';
 import '../utilities/constants.dart';
 import '../utilities/functions.dart';
@@ -271,7 +272,7 @@ class _ChartsScreenState extends State<ChartsScreen> {
                 ),
               ),
               style: TextButton.styleFrom(
-                foregroundColor: context.appAccent,
+                foregroundColor: context.appAccentText,
                 padding:
                     const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               ),
@@ -282,6 +283,8 @@ class _ChartsScreenState extends State<ChartsScreen> {
       body: Consumer3<TransactionProvider, AccountProvider, SettingsProvider>(
         builder:
             (context, transactionProvider, accountProvider, settings, child) {
+          final netWorth = accountProvider.netWorth +
+              context.watch<DebtProvider>().netPosition;
           final transactions = transactionProvider.transactions;
 
           // Calculate totals — scoped to the selected month. The shared
@@ -354,7 +357,7 @@ class _ChartsScreenState extends State<ChartsScreen> {
                           context,
                           transactions: transactions,
                           accounts: accountProvider.accounts,
-                          netWorth: accountProvider.netWorth,
+                          netWorth: netWorth,
                           totalExpenses: totalExpenses,
                           currencySymbol: settings.currencySymbol,
                           currencyCode: settings.currencyCode,
@@ -413,7 +416,7 @@ class _ChartsScreenState extends State<ChartsScreen> {
                   if (_selectedChart == 1) ...[
                     const SizedBox(height: AppDimensions.spacing20),
                     // Keyed so it reloads when a balance changes.
-                    NetWorthTrendChart(key: ValueKey(accountProvider.netWorth)),
+                    NetWorthTrendChart(key: ValueKey(netWorth)),
                   ],
                 ],
                 ),
@@ -532,7 +535,6 @@ class _ChartsScreenState extends State<ChartsScreen> {
                         hasPrevious: previousExpenses > 0,
                         expenseDelta: expenseDelta,
                         expensePercent: expensePercent,
-                        topCategory: topCategory.name,
                         versus: versus,
                         hasExpenses: totalExpenses > 0,
                       ),
@@ -621,12 +623,12 @@ class _ChartsScreenState extends State<ChartsScreen> {
               ),
             ],
           ),
-          if (previousTopCategory.amount > 0 && topCategory.amount > 0) ...[
+          if (previousTopCategory.amount > 0 &&
+              topCategory.amount > 0 &&
+              topCategory.name != previousTopCategory.name) ...[
             const SizedBox(height: AppDimensions.spacing12),
             Text(
-              topCategory.name == previousTopCategory.name
-                  ? '${topCategory.name} is still your largest spending category.'
-                  : 'Top category changed from ${previousTopCategory.name} to ${topCategory.name}.',
+              'Top category changed from ${previousTopCategory.name} to ${topCategory.name}.',
               style: AppTextStyles.caption.copyWith(
                 color: context.textSecondary,
                 fontSize: 10,
@@ -752,7 +754,7 @@ class _ChartsScreenState extends State<ChartsScreen> {
                   context,
                   label: 'Net worth',
                   value: money(netWorth),
-                  detail: 'assets − liabilities',
+                  detail: 'accounts, cards, loans',
                   color: netWorth >= 0
                       ? AppColors.positive
                       : AppColors.negative,
@@ -917,16 +919,14 @@ class _ChartsScreenState extends State<ChartsScreen> {
     required bool hasPrevious,
     required double expenseDelta,
     required double expensePercent,
-    required String topCategory,
     required String versus,
     required bool hasExpenses,
   }) {
     if (!hasExpenses) return 'No spending in this month.';
-    final leader = '$topCategory is the biggest category.';
-    if (!hasPrevious) return leader;
-    if (expenseDelta == 0) return 'Spending is unchanged $versus. $leader';
+    if (!hasPrevious) return 'No earlier month to compare with yet.';
+    if (expenseDelta == 0) return 'Spending is unchanged $versus.';
     final direction = expenseDelta > 0 ? 'up' : 'down';
-    return 'Spending is $direction ${expensePercent.abs().toStringAsFixed(0)}% $versus. $leader';
+    return 'Spending is $direction ${expensePercent.abs().toStringAsFixed(0)}% $versus.';
   }
 }
 

@@ -31,7 +31,8 @@ class _Transactions extends TransactionProvider {
   @override
   Future<void> loadUpcomingTransactions({bool notify = true}) async {}
   @override
-  Future<void> loadPreviousMonthExpenses(DateTime currentMonth) async {}
+  Future<void> loadPreviousMonthExpenses(DateTime currentMonth,
+      {bool notify = true}) async {}
 }
 
 class _Accounts extends AccountProvider {

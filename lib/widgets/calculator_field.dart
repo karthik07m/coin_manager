@@ -384,7 +384,7 @@ class _CalculatorBottomSheetState extends State<_CalculatorBottomSheet> {
                           fontSize: isOperator ? 28 : 24,
                           fontWeight: FontWeight.w500,
                           color: isOperator
-                              ? context.appAccent
+                              ? context.appAccentText
                               : context.textPrimary,
                         ),
                       ),

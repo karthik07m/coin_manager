@@ -45,6 +45,7 @@ import 'screens/upcoming_payments_screen.dart';
 import 'screens/activity_history_screen.dart';
 import 'screens/recurring_manager_screen.dart';
 import 'utilities/page_transitions.dart';
+import 'utilities/theme_helper.dart';
 import 'widgets/app_lock_gate.dart';
 import 'widgets/cloud_sync_host.dart';
 
@@ -304,6 +305,8 @@ class MyApp extends StatelessWidget {
         textButtonTheme: TextButtonThemeData(
           style: TextButton.styleFrom(
             minimumSize: const Size(44, 40),
+            foregroundColor:
+                readableAccent(lightAccent, lightSurface, Colors.black),
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             textStyle: AppTextStyles.button,
           ),
@@ -454,6 +457,8 @@ class MyApp extends StatelessWidget {
         textButtonTheme: TextButtonThemeData(
           style: TextButton.styleFrom(
             minimumSize: const Size(44, 40),
+            foregroundColor:
+                readableAccent(darkAccent, darkSurface, Colors.white),
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             textStyle: AppTextStyles.button,
           ),

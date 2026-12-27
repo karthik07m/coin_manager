@@ -87,9 +87,9 @@ class _GoalListScreenState extends State<GoalListScreen> {
       child: ListView(
         scrollDirection: Axis.horizontal,
         children: [
-          _buildFilterChip('All', _GoalFilter.all, context.appAccent),
+          _buildFilterChip('All', _GoalFilter.all, context.appAccentText),
           const SizedBox(width: 8),
-          _buildFilterChip('Active', _GoalFilter.active, context.appAccent),
+          _buildFilterChip('Active', _GoalFilter.active, context.appAccentText),
           const SizedBox(width: 8),
           _buildFilterChip(
               'Achieved', _GoalFilter.achieved, AppColors.positive),

@@ -199,7 +199,7 @@ class _AccountsPieChartState extends State<AccountsPieChart>
                       UtilityFunction.addCommaWithSign(filteredTotal,
                           currencySymbol: currencySymbol),
                       style: AppTextStyles.bodyMedium.copyWith(
-                        color: context.appAccent,
+                        color: context.appAccentText,
                         fontWeight: FontWeight.bold,
                         fontSize: 14,
                       ),
@@ -311,7 +311,7 @@ class _AccountsPieChartState extends State<AccountsPieChart>
                                           filteredTotal,
                                           currencySymbol: currencySymbol),
                                   style: AppTextStyles.h2.copyWith(
-                                    color: context.appAccent,
+                                    color: context.appAccentText,
                                     fontWeight: FontWeight.bold,
                                     fontSize: 26,
                                   ),
@@ -340,7 +340,7 @@ class _AccountsPieChartState extends State<AccountsPieChart>
                                       Text(
                                         'View Details',
                                         style: AppTextStyles.bodySmall.copyWith(
-                                          color: context.appAccent,
+                                          color: context.appAccentText,
                                           fontWeight: FontWeight.w600,
                                           fontSize: 11,
                                         ),

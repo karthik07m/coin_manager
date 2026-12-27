@@ -153,7 +153,7 @@ class _CategoryEditorPageState extends State<_CategoryEditorPage> {
             onPressed: _submit,
             child: Text(
               'Save',
-              style: AppTextStyles.button.copyWith(color: context.appAccent),
+              style: AppTextStyles.button.copyWith(color: context.appAccentText),
             ),
           ),
           const SizedBox(width: 8),

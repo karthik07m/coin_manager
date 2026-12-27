@@ -1595,7 +1595,7 @@ class _DebtDetailScreenState extends State<DebtDetailScreen> {
           } else if (progress >= 80) {
             statusColor = AppColors.warning;
           } else {
-            statusColor = context.appAccent;
+            statusColor = context.appAccentText;
           }
 
           return SingleChildScrollView(
@@ -1792,7 +1792,7 @@ class _DebtDetailScreenState extends State<DebtDetailScreen> {
                                       style: AppTextStyles.caption.copyWith(
                                         fontSize: 11,
                                         fontWeight: FontWeight.bold,
-                                        color: context.appAccent,
+                                        color: context.appAccentText,
                                       ),
                                     ),
                                   ],
@@ -1993,7 +1993,7 @@ class _DebtDetailScreenState extends State<DebtDetailScreen> {
                                                 'in transactions',
                                                 style: AppTextStyles.caption
                                                     .copyWith(
-                                                  color: context.appAccent,
+                                                  color: context.appAccentText,
                                                   fontSize: 10,
                                                   letterSpacing: 0,
                                                 ),
@@ -2081,7 +2081,7 @@ class _DebtDetailScreenState extends State<DebtDetailScreen> {
                     icon: Icons.link_rounded,
                     label: 'Link',
                     tooltip: 'Link existing transaction',
-                    color: context.appAccent,
+                    color: context.appAccentText,
                     onTap: () => _showLinkTransactionSheet(debt)),
                 const SizedBox(width: 8),
                 _buildBarAction(

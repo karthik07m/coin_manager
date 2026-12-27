@@ -129,92 +129,106 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
     super.dispose();
   }
 
+  /// "1.2.3" used to be saved as zero. An empty balance only means zero when
+  /// there was none to begin with.
+  String? _checkAmount(String? value, {bool required = false}) {
+    final text = (value ?? '').trim();
+    if (text.isEmpty) return required ? 'Enter the balance, or 0' : null;
+    return double.tryParse(text) == null ? 'Enter a valid amount' : null;
+  }
+
   Future<void> _saveAccount() async {
-    if (_formKey.currentState!.validate()) {
-      final accountProvider =
-          Provider.of<AccountProvider>(context, listen: false);
+    final invalid = _formKey.currentState!.validateGranularly();
+    if (invalid.isNotEmpty) {
+      // The save button is far below the fields; bring the problem into view.
+      await Scrollable.ensureVisible(invalid.first.context,
+          alignment: 0.2, duration: const Duration(milliseconds: 250));
+      return;
+    }
 
-      final enteredBalance =
-          double.tryParse(_balanceController.text.trim()) ?? 0.0;
+    final accountProvider =
+        Provider.of<AccountProvider>(context, listen: false);
 
-      // Credit limit only applies to credit cards; ignore/clear it otherwise.
-      final double? enteredLimit = _selectedType.isLiability
-          ? double.tryParse(_creditLimitController.text.trim())
-          : null;
+    final enteredBalance =
+        double.tryParse(_balanceController.text.trim()) ?? 0.0;
 
-      bool success;
-      if (_existingAccount != null) {
-        // The user edited the CURRENT balance. Recover the underlying
-        // transaction delta (income - expense) using the OLD type's sign, then
-        // set an opening balance so the new type yields the entered current
-        // balance — correct even when switching asset <-> liability.
-        final previousBalance = _existingAccount!.currentBalance;
-        final oldSign = _existingAccount!.isLiability ? -1.0 : 1.0;
-        final txnDelta = (_existingAccount!.currentBalance -
-                _existingAccount!.initialBalance) *
-            oldSign;
+    // Credit limit only applies to credit cards; ignore/clear it otherwise.
+    final double? enteredLimit = _selectedType.isLiability
+        ? double.tryParse(_creditLimitController.text.trim())
+        : null;
 
-        _existingAccount!.update(
-          name: _nameController.text,
-          icon: _selectedIcon,
-          color: _selectedColor,
-          type: _selectedType,
-          creditLimit: enteredLimit,
-          currency: _selectedCurrency,
-        );
+    bool success;
+    if (_existingAccount != null) {
+      // The user edited the CURRENT balance. Recover the underlying
+      // transaction delta (income - expense) using the OLD type's sign, then
+      // set an opening balance so the new type yields the entered current
+      // balance — correct even when switching asset <-> liability.
+      final previousBalance = _existingAccount!.currentBalance;
+      final oldSign = _existingAccount!.isLiability ? -1.0 : 1.0;
+      final txnDelta = (_existingAccount!.currentBalance -
+              _existingAccount!.initialBalance) *
+          oldSign;
 
-        final newSign = _existingAccount!.isLiability ? -1.0 : 1.0;
-        _existingAccount!.initialBalance = enteredBalance - newSign * txnDelta;
-        success = await accountProvider.updateAccount(_existingAccount!,
-            previousBalance: previousBalance);
-      } else {
-        // Create new account — entered figure is the opening balance.
-        final newAccount = Account.createNew(
-          name: _nameController.text,
-          icon: _selectedIcon,
-          color: _selectedColor,
-          type: _selectedType,
-          initialBalance: enteredBalance,
-          creditLimit: enteredLimit,
-          currency: _selectedCurrency,
-          isDefault: _isDefault,
-        );
-        success = await accountProvider.addAccount(newAccount);
-      }
+      _existingAccount!.update(
+        name: _nameController.text.trim(),
+        icon: _selectedIcon,
+        color: _selectedColor,
+        type: _selectedType,
+        creditLimit: enteredLimit,
+        currency: _selectedCurrency,
+      );
 
-      // If user toggled default, update it
-      if (success && _isDefault && _existingAccount != null) {
-        await accountProvider.setDefaultAccount(_existingAccount!.id!);
-      } else if (success && _isDefault && _existingAccount == null) {
-        // For new account, reload and set as default
-        await accountProvider.loadAccounts();
-        final newAccount = accountProvider.accounts
-            .firstWhere((acc) => acc.name == _nameController.text);
-        await accountProvider.setDefaultAccount(newAccount.id!);
-      }
+      final newSign = _existingAccount!.isLiability ? -1.0 : 1.0;
+      _existingAccount!.initialBalance = enteredBalance - newSign * txnDelta;
+      success = await accountProvider.updateAccount(_existingAccount!,
+          previousBalance: previousBalance);
+    } else {
+      // Create new account — entered figure is the opening balance.
+      final newAccount = Account.createNew(
+        name: _nameController.text.trim(),
+        icon: _selectedIcon,
+        color: _selectedColor,
+        type: _selectedType,
+        initialBalance: enteredBalance,
+        creditLimit: enteredLimit,
+        currency: _selectedCurrency,
+        isDefault: _isDefault,
+      );
+      success = await accountProvider.addAccount(newAccount);
+    }
 
-      if (!mounted) return;
+    // If user toggled default, update it
+    if (success && _isDefault && _existingAccount != null) {
+      await accountProvider.setDefaultAccount(_existingAccount!.id!);
+    } else if (success && _isDefault && _existingAccount == null) {
+      // For new account, reload and set as default
+      await accountProvider.loadAccounts();
+      final newAccount = accountProvider.accounts
+          .firstWhere((acc) => acc.name == _nameController.text.trim());
+      await accountProvider.setDefaultAccount(newAccount.id!);
+    }
 
-      if (success) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              _existingAccount != null
-                  ? 'Account updated successfully'
-                  : 'Account created successfully',
-            ),
-            backgroundColor: AppColors.positive,
+    if (!mounted) return;
+
+    if (success) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _existingAccount != null
+                ? 'Account updated successfully'
+                : 'Account created successfully',
           ),
-        );
-        Navigator.pop(context);
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to save account'),
-            backgroundColor: AppColors.negative,
-          ),
-        );
-      }
+          backgroundColor: AppColors.positive,
+        ),
+      );
+      Navigator.pop(context);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to save account'),
+          backgroundColor: AppColors.negative,
+        ),
+      );
     }
   }
 
@@ -223,6 +237,13 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
 
     final accountProvider =
         Provider.of<AccountProvider>(context, listen: false);
+    if (_existingAccount!.isDefault) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('This is your default account. '
+            'Make another account the default, then delete it.'),
+      ));
+      return;
+    }
     final accountId = _existingAccount!.id!;
     final count = await accountProvider.transactionCountFor(accountId);
     if (!mounted) return;
@@ -237,10 +258,16 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
 
     if (count > 0 && moveTo == _kDeleteCancelled) return;
 
-    if (count == 0) {
-      final confirmed = await _confirmSimpleDelete();
-      if (confirmed != true || !mounted) return;
-    }
+    final name = _existingAccount!.name;
+    final transactions = '$count ${count == 1 ? 'transaction' : 'transactions'}';
+    final confirmed = await _confirmDelete(count == 0
+        ? '$name has no transactions. Deleting it can\'t be undone.'
+        : moveTo == _kDeleteTransactions
+            ? 'Delete $name and its $transactions? This can\'t be undone.'
+            : 'Move $transactions to '
+                '${accountProvider.getAccountById(moveTo!)?.name} and delete '
+                '$name? This can\'t be undone.');
+    if (confirmed != true || !mounted) return;
 
     final success = await accountProvider.deleteAccount(
       accountId,
@@ -253,7 +280,7 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
       // The in-memory transaction list still holds the rows we just moved or
       // removed; pull a fresh copy so totals and lists agree with the DB.
       await Provider.of<TransactionProvider>(context, listen: false)
-          .loadTransactionsFromDB();
+          .reload();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -276,7 +303,7 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
     }
   }
 
-  Future<bool?> _confirmSimpleDelete() {
+  Future<bool?> _confirmDelete(String message) {
     return showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -285,11 +312,11 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
           children: [
             Icon(Icons.warning, color: AppColors.negative, size: 24),
             const SizedBox(width: 8),
-            Text('Delete account', style: AppTextStyles.h3),
+            Expanded(child: Text('Delete account', style: AppTextStyles.h3)),
           ],
         ),
         content: Text(
-          'This account has no transactions. Deleting it can\'t be undone.',
+          message,
           style: AppTextStyles.bodyMedium,
         ),
         actions: [
@@ -321,6 +348,8 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
     final result = await showDialog<int>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        // A long list of accounts has to stay reachable.
+        scrollable: true,
         backgroundColor: context.appSurface,
         title: Row(
           children: [
@@ -442,8 +471,9 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
           ),
           elevation: 0,
           actions: [
-            if (_existingAccount != null && !_existingAccount!.isDefault)
+            if (_existingAccount != null)
               IconButton(
+                tooltip: 'Delete account',
                 onPressed: _deleteAccount,
                 icon: Icon(Icons.delete, color: AppColors.negative),
               ),
@@ -604,6 +634,8 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
                   const SizedBox(height: AppDimensions.spacing8),
                   TextFormField(
                     controller: _balanceController,
+                    validator: (value) => _checkAmount(value,
+                        required: (_existingAccount?.currentBalance ?? 0) != 0),
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
                       signed: true,
@@ -646,6 +678,7 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
                     const SizedBox(height: AppDimensions.spacing8),
                     TextFormField(
                       controller: _creditLimitController,
+                      validator: _checkAmount,
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
@@ -726,7 +759,7 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
                                 option['name'] as String,
                                 style: AppTextStyles.caption.copyWith(
                                   color: isSelected
-                                      ? context.appAccent
+                                      ? context.appAccentText
                                       : context.textSecondary,
                                   fontWeight: isSelected
                                       ? FontWeight.bold
@@ -823,7 +856,9 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
                                 ),
                               ),
                               Text(
-                                'Use this account for new transactions',
+                                _existingAccount?.isDefault ?? false
+                                    ? 'To change this, make another account the default'
+                                    : 'Use this account for new transactions',
                                 style: AppTextStyles.caption.copyWith(
                                   color: context.textSecondary,
                                 ),
@@ -833,11 +868,11 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
                         ),
                         Switch(
                           value: _isDefault,
-                          onChanged: (value) {
-                            setState(() {
-                              _isDefault = value;
-                            });
-                          },
+                          // One account must be the default, so it is
+                          // changed by choosing another, not by switching off.
+                          onChanged: _existingAccount?.isDefault ?? false
+                              ? null
+                              : (value) => setState(() => _isDefault = value),
                           activeColor: context.appAccent,
                         ),
                       ],

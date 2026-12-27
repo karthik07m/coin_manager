@@ -336,7 +336,7 @@ class _CategoryManagementScreenState extends State<CategoryManagementScreen> {
             Text(
               'Add category',
               style: AppTextStyles.bodyLarge.copyWith(
-                color: context.appAccent,
+                color: context.appAccentText,
                 fontWeight: FontWeight.w700,
               ),
             ),

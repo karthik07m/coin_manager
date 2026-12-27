@@ -336,7 +336,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('all six navigation destinations remain reachable at 320dp',
+  testWidgets('all five navigation destinations remain reachable at 320dp',
       (tester) async {
     await initialize(tester, 320);
     final selected = <int>[];
@@ -348,11 +348,10 @@ void main() {
       'Budget',
       'Charts',
       'AI',
-      'Settings'
     ]) {
       await tester.tap(find.text(label));
     }
-    expect(selected, [0, 1, 2, 3, 4, 5]);
+    expect(selected, [0, 1, 2, 3, 4]);
     expect(tester.takeException(), isNull);
   });
 

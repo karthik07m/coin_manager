@@ -1,3 +1,5 @@
+import 'debt_payment.dart';
+
 enum DebtStatus { active, paid, overdue }
 
 class Debt {
@@ -132,6 +134,20 @@ class Debt {
     modifiedOn = DateTime.now();
 
     updateStatus();
+  }
+
+  /// What was still owed at [cutoff], replaying [payments] (oldest first).
+  /// With every payment counted it equals [getRemainingAmount].
+  double remainingAt(DateTime cutoff, List<DebtPayment> payments) {
+    // Anything marked paid without a payment row came off the principal.
+    var balance = amount -
+        (amountPaid - payments.fold<double>(0, (a, p) => a + p.amount));
+    for (final payment in payments) {
+      if (payment.paymentDate.isAfter(cutoff)) break;
+      if (balance > 0) balance += balance * _monthlyRate;
+      balance -= payment.amount;
+    }
+    return balance;
   }
 
   double getRemainingAmount() {

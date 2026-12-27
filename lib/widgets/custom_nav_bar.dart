@@ -23,7 +23,6 @@ class CustomNavBar extends StatelessWidget {
     ),
     (Icons.pie_chart_outline, Icons.pie_chart, 'Charts'),
     (Icons.auto_awesome_outlined, Icons.auto_awesome, 'AI'),
-    (Icons.settings_outlined, Icons.settings, 'Settings'),
   ];
 
   @override

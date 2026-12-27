@@ -586,9 +586,11 @@ class TransactionProvider extends ChangeNotifier {
         .fold(0.0, (sum, transaction) => sum + baseAmount(transaction));
   }
 
-  Future<void> checkAndGenerateRecurringTransactions() async {
+  /// Returns whether any entry was added.
+  Future<bool> checkAndGenerateRecurringTransactions() async {
     final recurringTransactions = await _dbHelper.getRecurringTransactions();
-    if (recurringTransactions.isEmpty) return;
+    if (recurringTransactions.isEmpty) return false;
+    var added = false;
 
     final now = DateTime.now();
     final nextMonth = DateTime(now.year, now.month + 1, 1);
@@ -612,13 +614,13 @@ class TransactionProvider extends ChangeNotifier {
 
       if (isPreviousMonth) {
         // For previous month transactions: generate current + next month
-        await _generateRecurringInstance(
+        added |= await _generateRecurringInstance(
           originalTransaction,
           now.year,
           now.month,
           existingRecurrenceIds: existingCurrentMonth,
         );
-        await _generateRecurringInstance(
+        added |= await _generateRecurringInstance(
           originalTransaction,
           nextMonth.year,
           nextMonth.month,
@@ -627,7 +629,7 @@ class TransactionProvider extends ChangeNotifier {
       } else if (isCurrentMonth) {
         // For current month transactions: only generate next month
         // (current month instance already exists as the original)
-        await _generateRecurringInstance(
+        added |= await _generateRecurringInstance(
           originalTransaction,
           nextMonth.year,
           nextMonth.month,
@@ -637,6 +639,7 @@ class TransactionProvider extends ChangeNotifier {
     }
 
     debugPrint('✅ checkAndGenerateRecurringTransactions: Completed');
+    return added;
   }
 
   /// Recurrence ids that already have an instance in the given month.
@@ -655,7 +658,7 @@ class TransactionProvider extends ChangeNotifier {
   /// month. Inserts directly into the DB — callers are responsible for
   /// reloading state afterwards, so generating N instances doesn't trigger N
   /// full recomputes and UI rebuilds.
-  Future<void> _generateRecurringInstance(
+  Future<bool> _generateRecurringInstance(
     Transaction originalTransaction,
     int targetYear,
     int targetMonth, {
@@ -676,12 +679,12 @@ class TransactionProvider extends ChangeNotifier {
     final existing = existingRecurrenceIds ??
         await _recurrenceIdsForMonth(targetYear, targetMonth);
 
-    if (existing.contains(recurrenceId)) return;
+    if (existing.contains(recurrenceId)) return false;
 
     // Never resurrect an instance the user deliberately deleted.
     if (await _dbHelper.isRecurringSkipped(
         recurrenceId, targetYear, targetMonth)) {
-      return;
+      return false;
     }
     existing.add(recurrenceId);
 
@@ -701,11 +704,13 @@ class TransactionProvider extends ChangeNotifier {
     );
 
     await _dbHelper.insertTransaction(newTransaction);
+    return true;
   }
 
   /// Previous month's expenses for comparison. The month in progress is
   /// compared with the same days, or its first weeks always look thrifty.
-  Future<void> loadPreviousMonthExpenses(DateTime currentMonth) async {
+  Future<void> loadPreviousMonthExpenses(DateTime currentMonth,
+      {bool notify = true}) async {
     final prevMonth = DateTime(
       currentMonth.month == 1 ? currentMonth.year - 1 : currentMonth.year,
       currentMonth.month == 1 ? 12 : currentMonth.month - 1,
@@ -730,7 +735,7 @@ class TransactionProvider extends ChangeNotifier {
         .where((t) => t.isExpense && !t.excludedFromTotals)
         .fold(0.0, (sum, t) => sum + baseAmount(t));
 
-    notifyListeners();
+    if (notify) notifyListeners();
   }
 
   /// A period's expenses to date, counted the way [transactions] is, without

@@ -125,20 +125,18 @@ class AccountProvider extends ChangeNotifier {
   // Load all accounts from database
   Future<void> loadAccounts() async {
     try {
-      _accounts = await _dbHelper.getAllAccounts();
+      final accounts = await _dbHelper.getAllAccounts();
+      // Work out balances BEFORE these accounts are visible to anyone.
+      // Account.fromMap sets currentBalance to the opening balance, and any
+      // other provider's rebuild while this awaits would show that instead.
+      await _calculateBalances(accounts);
+      _accounts = accounts;
       if (_selectedAccount == null && _accounts.isNotEmpty) {
         _selectedAccount = _accounts.firstWhere(
           (acc) => acc.isDefault,
           orElse: () => _accounts.first,
         );
       }
-      // Calculate current balances from transactions BEFORE notifying
-      // listeners. Account.fromMap sets currentBalance = initialBalance,
-      // which can be a back-calculated negative value after balance edits.
-      // Notifying before recalculation caused the UI to briefly flash the
-      // wrong (initialBalance) value — e.g. a negative number that would
-      // then correct itself once the real balance was computed.
-      await _calculateAllBalances();
       _isLoaded = true;
       notifyListeners();
       // An account's currency may have changed — refresh transaction totals
@@ -151,10 +149,10 @@ class AccountProvider extends ChangeNotifier {
     }
   }
 
-  // Calculate current balance for all accounts from transactions
-  Future<void> _calculateAllBalances() async {
+  // Calculate current balance for these accounts from transactions
+  Future<void> _calculateBalances(List<Account> accounts) async {
     try {
-      for (var account in _accounts) {
+      for (var account in accounts) {
         if (account.id != null) {
           try {
             final balance = await _dbHelper.calculateAccountBalance(
@@ -170,7 +168,7 @@ class AccountProvider extends ChangeNotifier {
         }
       }
     } catch (e) {
-      debugPrint('Error in _calculateAllBalances: $e');
+      debugPrint('Error in _calculateBalances: $e');
     }
   }
 

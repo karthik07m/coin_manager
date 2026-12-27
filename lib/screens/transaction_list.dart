@@ -913,7 +913,7 @@ class _TransactionListState extends State<TransactionList> {
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-                  color: isSelected ? context.appAccent : context.textPrimary,
+                  color: isSelected ? context.appAccentText : context.textPrimary,
                 ),
               ),
             ],

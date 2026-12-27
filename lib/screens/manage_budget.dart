@@ -1665,7 +1665,7 @@ class _ManageBudgetScreenState extends State<ManageBudgetScreen> {
                                     Text(
                                       'Add category',
                                       style: AppTextStyles.bodyLarge.copyWith(
-                                        color: context.appAccent,
+                                        color: context.appAccentText,
                                         fontWeight: FontWeight.w700,
                                       ),
                                     ),
@@ -1772,7 +1772,7 @@ class _ManageBudgetScreenState extends State<ManageBudgetScreen> {
                       fontWeight:
                           isSelected ? FontWeight.bold : FontWeight.normal,
                       color:
-                          isSelected ? context.appAccent : context.textPrimary,
+                          isSelected ? context.appAccentText : context.textPrimary,
                     ),
                   ),
                 ),
@@ -1869,7 +1869,7 @@ class _ManageBudgetScreenState extends State<ManageBudgetScreen> {
                         child: Text(
                           'Categories total ${UtilityFunction.formatMoney(_enteredAllocated, symbol: currencySymbol, showDecimals: true)} — tap to match the monthly budget',
                           style: AppTextStyles.caption.copyWith(
-                            color: context.appAccent,
+                            color: context.appAccentText,
                             fontSize: 11,
                             fontWeight: FontWeight.w600,
                             letterSpacing: 0,

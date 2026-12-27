@@ -42,7 +42,9 @@ class SettingsScreen extends StatelessWidget {
           // Keeps settings rows readable instead of full-bleed on tablets.
           constraints: BoxConstraints(maxWidth: context.maxContentWidth),
           child: ListView(
-            padding: const EdgeInsets.all(AppDimensions.spacing16),
+            padding: const EdgeInsets.all(AppDimensions.spacing16).copyWith(
+                bottom: AppDimensions.spacing16 +
+                    MediaQuery.paddingOf(context).bottom),
             children: [
               _buildSection(
                 context,

@@ -102,7 +102,7 @@ class _RecentTransactionsWidgetState extends State<RecentTransactionsWidget> {
               child: Text(
                 'See All',
                 style: AppTextStyles.caption.copyWith(
-                  color: context.appAccent,
+                  color: context.appAccentText,
                   fontWeight: FontWeight.w600,
                 ),
               ),

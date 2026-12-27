@@ -145,7 +145,7 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
                 child: Text(
                   UtilityFunction.addCommaWithSign(selectedTotal),
                   style: AppTextStyles.bodyMedium.copyWith(
-                    color: context.appAccent,
+                    color: context.appAccentText,
                     fontWeight: FontWeight.bold,
                     fontSize: 14,
                   ),
@@ -231,7 +231,7 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
                                 final Color selColor =
                                     hasTouched && sel != null
                                         ? sel.color
-                                        : context.appAccent;
+                                        : context.appAccentText;
 
                                 return GestureDetector(
                                   // The list has to match the total above it,
@@ -268,7 +268,7 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
                                         style: AppTextStyles.h2.copyWith(
                                           color: hasTouched
                                               ? selColor
-                                              : context.appAccent,
+                                              : context.appAccentText,
                                           fontWeight: FontWeight.bold,
                                           fontSize: 22,
                                         ),
@@ -315,7 +315,7 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
                                                     style: AppTextStyles
                                                         .bodySmall
                                                         .copyWith(
-                                                      color: context.appAccent,
+                                                      color: context.appAccentText,
                                                       fontWeight:
                                                           FontWeight.w600,
                                                       fontSize: 11,

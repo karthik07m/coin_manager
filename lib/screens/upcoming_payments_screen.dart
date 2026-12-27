@@ -171,7 +171,7 @@ class _UpcomingPaymentsScreenState extends State<UpcomingPaymentsScreen> {
                       child: Text(
                         '${upcomingList.length} Total',
                         style: AppTextStyles.bodySmall.copyWith(
-                          color: context.appAccent,
+                          color: context.appAccentText,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -372,7 +372,7 @@ class _UpcomingPaymentsScreenState extends State<UpcomingPaymentsScreen> {
                   _ActionChip(
                     icon: Icons.edit_outlined,
                     label: 'Edit',
-                    color: context.appAccent,
+                    color: context.appAccentText,
                     onTap: () => _editTransaction(context, transaction),
                   ),
                   const SizedBox(width: 6),

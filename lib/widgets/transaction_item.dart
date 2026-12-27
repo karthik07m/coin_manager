@@ -27,8 +27,11 @@ class TransactionItem extends StatefulWidget {
   final VoidCallback? onLongPress;
 
   /// For rows without a date header above them (Home): shows the day instead
-  /// of the time, and names the account.
+  /// of the time.
   final bool standalone;
+
+  /// Off where every row is from the same account.
+  final bool showAccount;
 
   const TransactionItem(this.transaction, this.category,
       {this.enableDel = false,
@@ -37,6 +40,7 @@ class TransactionItem extends StatefulWidget {
       this.onSelectToggle,
       this.onLongPress,
       this.standalone = false,
+      this.showAccount = true,
       super.key});
 
   @override
@@ -174,7 +178,7 @@ class _TransactionItemState extends State<TransactionItem> {
     final subtitle = [
       if (widget.transaction.title.isNotEmpty)
         widget.category?.name ?? 'Unknown Category',
-      if (widget.standalone && acct != null) acct.name,
+      if (widget.showAccount && acct != null) acct.name.trim(),
     ].join(' · ');
 
     return Padding(
@@ -247,7 +251,7 @@ class _TransactionItemState extends State<TransactionItem> {
                       child: Text(
                         debtLink.label,
                         style: AppTextStyles.caption.copyWith(
-                            color: context.appAccent,
+                            color: context.appAccentText,
                             fontWeight: FontWeight.w600),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -287,7 +291,10 @@ class _TransactionItemState extends State<TransactionItem> {
               const SizedBox(height: 4),
               if (widget.standalone)
                 _buildDay()
-              else
+              // Exactly midnight means no time was entered (imports, older
+              // entries), so there is none to show.
+              else if (widget.transaction.date !=
+                  DateUtils.dateOnly(widget.transaction.date))
                 Selector<SettingsProvider, bool>(
                   selector: (_, settings) => settings.use24HourFormat,
                   builder: (context, use24Hour, _) {

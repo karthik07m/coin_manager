@@ -136,7 +136,7 @@ class UpcomingPaymentsWidget extends StatelessWidget {
                       Text(
                         'View all ${upcoming.length} payments',
                         style: AppTextStyles.caption.copyWith(
-                          color: context.appAccent,
+                          color: context.appAccentText,
                           fontWeight: FontWeight.w600,
                           fontSize: 12,
                           letterSpacing: 0.3,

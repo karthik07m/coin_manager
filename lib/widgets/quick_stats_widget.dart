@@ -195,7 +195,7 @@ class QuickStatsWidget extends StatelessWidget {
                                   child: Text(
                                     'Categories',
                                     style: AppTextStyles.caption.copyWith(
-                                      color: context.appAccent,
+                                      color: context.appAccentText,
                                       fontSize: 9,
                                       fontWeight: FontWeight.bold,
                                     ),

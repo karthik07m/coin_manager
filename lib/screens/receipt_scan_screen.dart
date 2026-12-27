@@ -247,7 +247,7 @@ class _ReceiptScanScreenState extends State<ReceiptScanScreen> {
                     icon: const Icon(Icons.photo_library, size: 20),
                     label: const Text('Gallery'),
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: context.appAccent,
+                      foregroundColor: context.appAccentText,
                       padding: const EdgeInsets.symmetric(vertical: 16),
                       side: BorderSide(
                         color: context.appAccent.withValues(alpha: 0.5),
