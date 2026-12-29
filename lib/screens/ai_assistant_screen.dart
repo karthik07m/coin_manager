@@ -6,6 +6,7 @@ import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 import '../models/ai_intent.dart';
 import '../models/ai_message.dart';
+import '../models/transaction.dart';
 import '../providers/account_provider.dart';
 import '../providers/ai_assistant_provider.dart';
 import '../providers/category_provider.dart';
@@ -13,6 +14,7 @@ import '../providers/monthly_budget_provider.dart';
 import '../providers/settings_provider.dart';
 import '../providers/transaction_provider.dart';
 import '../utilities/budget_period.dart';
+import '../utilities/budget_projection.dart';
 import '../utilities/budget_scope_summary.dart';
 import '../utilities/constants.dart';
 import '../utilities/functions.dart';
@@ -138,7 +140,8 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
   /// This month's budget and what has been spent against it, measured on
   /// the budget's own basis so the assistant quotes the number the budget
   /// screen shows.
-  static ({double total, double spent, double outside}) monthBudget(
+  static ({double total, double spent, double outside, double projected})
+      monthBudget(
       BuildContext context) {
     final transactionProvider =
         Provider.of<TransactionProvider>(context, listen: false);
@@ -152,25 +155,38 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
     final monthEnd = BudgetPeriod.endOfMonth(now);
     final monthKey = BudgetPeriod.keyFor(now);
     final total = budgetProvider.effectiveTotalBudget(monthKey);
-    final summary = BudgetScopeSummary.compute(
-      monthExpenses: transactionProvider.transactions
-          .where((t) =>
-              t.isExpense &&
-              !t.excludedFromTotals &&
-              !t.date.isBefore(monthStart) &&
-              !t.date.isAfter(monthEnd))
-          .toList(),
+    final budgetedCategoryIds = BudgetScopeSummary.budgetedCategoryIds(
+      categories: categoryProvider.categories,
+      budgetFor: (name) => budgetProvider.getBudget(name, monthKey),
+    );
+    BudgetScopeSummary inScope(List<Transaction> expenses) =>
+        BudgetScopeSummary.compute(
+          monthExpenses: expenses,
+          amountOf: transactionProvider.baseAmount,
+          scope: budgetProvider.getScope(monthKey),
+          budgetedCategoryIds: budgetedCategoryIds,
+        );
+    final summary = inScope(transactionProvider.transactions
+        .where((t) =>
+            t.isExpense &&
+            !t.excludedFromTotals &&
+            !t.date.isBefore(monthStart) &&
+            !t.date.isAfter(monthEnd))
+        .toList());
+    // The Home card's month-end estimate, so both give the same verdict.
+    final projection = BudgetProjection.compute(
+      monthExpensesToDate: summary.countedExpenses,
+      upcomingRecurring:
+          inScope(transactionProvider.allUpcomingTransactions).countedExpenses,
       amountOf: transactionProvider.baseAmount,
-      scope: budgetProvider.getScope(monthKey),
-      budgetedCategoryIds: BudgetScopeSummary.budgetedCategoryIds(
-        categories: categoryProvider.categories,
-        budgetFor: (name) => budgetProvider.getBudget(name, monthKey),
-      ),
+      selectedMonth: now,
+      totalBudget: total,
     );
     return (
       total: total,
       spent: summary.countedSpent,
       outside: summary.unbudgetedSpent,
+      projected: projection.projected,
     );
   }
 
@@ -205,6 +221,7 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
       budgetTotal: budget.total,
       budgetSpent: budget.spent,
       budgetOutside: budget.outside,
+      budgetProjected: budget.projected,
     );
 
     _scrollToBottom();

@@ -171,13 +171,19 @@ void main() {
     });
   });
 
-  test('pace labels: Home and the assistant read the same thresholds', () {
+  test('pace labels agree with the month-end estimate', () {
+    BudgetPace pace(double used, double delta, double projected) =>
+        BudgetPeriod.pace(used, delta, projectedPercent: projected);
     // 36% used on day 7 of 31 is ~17 points ahead: "Spending fast", which
     // the assistant used to call "slightly ahead of pace".
-    expect(BudgetPeriod.pace(36.4, 17), BudgetPace.fast);
-    expect(BudgetPeriod.pace(30, 8), BudgetPace.watch);
-    expect(BudgetPeriod.pace(85, 0), BudgetPace.watch);
-    expect(BudgetPeriod.pace(20, 2), BudgetPace.onTrack);
-    expect(BudgetPeriod.pace(100, 0), BudgetPace.over);
+    expect(pace(36.4, 17, 130), BudgetPace.fast);
+    expect(pace(30, 8, 110), BudgetPace.watch);
+    // Bills still due, though spending so far is slow.
+    expect(pace(40, -10, 105), BudgetPace.watch);
+    // "Watch it" beside "On pace to finish $400 under budget".
+    expect(pace(82, -8, 86), BudgetPace.onTrack);
+    // Rent on the 1st is not fast spending.
+    expect(pace(48, 45, 90), BudgetPace.onTrack);
+    expect(pace(100, 0, 100), BudgetPace.over);
   });
 }

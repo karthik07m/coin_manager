@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../utilities/page_transitions.dart';
+import '../providers/account_provider.dart';
+import '../providers/category_provider.dart';
 import '../providers/settings_provider.dart';
 import '../providers/transaction_provider.dart';
 import '../services/app_lock_service.dart';
@@ -847,7 +849,14 @@ class SettingsScreen extends StatelessWidget {
       if (context.mounted) {
         final txProvider =
             Provider.of<TransactionProvider>(context, listen: false);
+        final categoryProvider =
+            Provider.of<CategoryProvider>(context, listen: false);
         final now = DateTime.now();
+        // An import can add accounts and categories, not just transactions.
+        // Accounts first: month totals need a new account's currency.
+        await Provider.of<AccountProvider>(context, listen: false)
+            .loadAccounts();
+        await categoryProvider.fetchAllCategories();
         await txProvider.loadTransactionsFromDB(
           startDate: BudgetPeriod.startOfMonth(now),
           endDate: BudgetPeriod.endOfMonth(now),

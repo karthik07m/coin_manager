@@ -395,7 +395,9 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
     final color = Color(Account.colorFromHex(account.color));
     final isLiability = account.isLiability;
     final utilization = account.creditUtilization;
-    final isOverdrawn = !isLiability && account.currentBalance < 0;
+    final isOverdrawn = !isLiability &&
+        account.currentBalance < 0 &&
+        !account.needsStartingBalance;
 
     // Per-account currency: show the balance in the account's own currency,
     // with a base-currency conversion underneath when they differ.
@@ -532,7 +534,9 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
                             ? '${account.currency} · ≈ ${UtilityFunction.formatMoney(accountProvider.balanceInBase(account), symbol: currencySymbol, showDecimals: true)}${isLiability ? ' owed' : ''}'
                             : isLiability
                                 ? 'owed'
-                                : (isOverdrawn ? 'overdrawn' : 'available'),
+                                : account.needsStartingBalance
+                                    ? 'no starting balance'
+                                    : (isOverdrawn ? 'overdrawn' : 'available'),
                         style: AppTextStyles.caption.copyWith(
                           color: context.textSecondary,
                           fontSize: 10,
@@ -552,7 +556,7 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
 
               // An account can't really open at zero and pay the rent; the
               // money it already held was never entered.
-              if (isOverdrawn && account.initialBalance == 0)
+              if (account.needsStartingBalance)
                 TextButton.icon(
                   onPressed: edit,
                   style: TextButton.styleFrom(

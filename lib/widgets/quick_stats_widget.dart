@@ -32,14 +32,11 @@ class QuickStatsWidget extends StatelessWidget {
     required this.selectedMonth,
   });
 
-  Color _statusColor(double budgetUsedPercent, double paceDelta) {
-    if (budgetUsedPercent >= 100 || paceDelta > 15) return AppColors.negative;
-    if (budgetUsedPercent >= 80 || paceDelta > 6) return AppColors.warning;
-    return AppColors.positive;
-  }
-
-  String _statusText(double budgetUsedPercent, double paceDelta) =>
-      BudgetPeriod.pace(budgetUsedPercent, paceDelta).label;
+  Color _paceColor(BudgetPace pace) => switch (pace) {
+        BudgetPace.over || BudgetPace.fast => AppColors.negative,
+        BudgetPace.watch => AppColors.warning,
+        BudgetPace.onTrack => AppColors.positive,
+      };
 
   @override
   Widget build(BuildContext context) {
@@ -123,19 +120,23 @@ class QuickStatsWidget extends StatelessWidget {
           selectedMonth: selectedMonth,
           totalBudget: totalBudget,
         ).projected;
-        final paceDelta =
-            totalBudget > 0 ? budgetUsedPercent - calendarProgress : 0.0;
+        final pace = BudgetPeriod.pace(
+          budgetUsedPercent,
+          budgetUsedPercent - calendarProgress,
+          projectedPercent:
+              totalBudget > 0 ? projectedSpend / totalBudget * 100 : 0,
+        );
 
         // Pace only means something while the month is running: a finished
         // month at 85% said "Watch it".
         final isOver = budgetRemaining < 0;
         final statusColor = isCurrentMonth
-            ? _statusColor(budgetUsedPercent, paceDelta)
+            ? _paceColor(pace)
             : isOver
                 ? AppColors.negative
                 : AppColors.positive;
         final statusText = isCurrentMonth
-            ? _statusText(budgetUsedPercent, paceDelta)
+            ? pace.label
             : isOver
                 ? 'Over budget'
                 : isPastMonth

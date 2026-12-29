@@ -218,6 +218,7 @@ class AiAssistantProvider extends ChangeNotifier {
     double? budgetTotal,
     double? budgetSpent,
     double? budgetOutside,
+    double? budgetProjected,
   }) async {
     final trimmed = message.trim();
     if (trimmed.isEmpty || _isLoading) return;
@@ -315,6 +316,7 @@ class AiAssistantProvider extends ChangeNotifier {
         budgetTotal: budgetTotal,
         budgetSpent: budgetSpent,
         budgetOutside: budgetOutside,
+        budgetProjected: budgetProjected,
       );
     } catch (error) {
       _messages.add(
@@ -450,6 +452,7 @@ class AiAssistantProvider extends ChangeNotifier {
     double? budgetTotal,
     double? budgetSpent,
     double? budgetOutside,
+    double? budgetProjected,
   }) async {
     switch (intent.type) {
       case AiIntentType.help:
@@ -522,7 +525,7 @@ class AiAssistantProvider extends ChangeNotifier {
         _messages.add(AiAssistantMessage.assistant(
           _budgetAnswer(
               budgetTotal, budgetSpent, currencySymbol, currencyCode,
-              outside: budgetOutside),
+              outside: budgetOutside, projected: budgetProjected),
           suggestions: const [
             'Top category this month',
             'What\'s my net worth?',
@@ -1000,6 +1003,7 @@ class AiAssistantProvider extends ChangeNotifier {
     String symbol,
     String code, {
     double? outside,
+    double? projected,
   }) {
     if (total == null || total <= 0) {
       return 'You haven\'t set a monthly budget yet — set one in the Budget '
@@ -1030,16 +1034,20 @@ class AiAssistantProvider extends ChangeNotifier {
     final expected = total * elapsed / daysInMonth;
     final usedPct = used / total * 100;
     final gap = money((used - expected).abs());
-    final pace = switch (
-        BudgetPeriod.pace(usedPct, usedPct - elapsed / daysInMonth * 100)) {
+    final pace = switch (BudgetPeriod.pace(
+      usedPct,
+      usedPct - elapsed / daysInMonth * 100,
+      projectedPercent: (projected ?? used) / total * 100,
+    )) {
       BudgetPace.fast || BudgetPace.over =>
         '🔥 Spending fast — $gap over an even pace. Keep to '
             '${money(perDay)} a day to finish within budget.',
       BudgetPace.watch => used > expected
           ? '👀 Spending a little fast — $gap over an even pace.'
-          : '👀 On pace, but $pct of the budget is already used.',
+          : '👀 Under an even pace, but bills still due could take you over.',
       BudgetPace.onTrack => used > expected
-          ? 'You\'re on track — just $gap over an even pace.'
+          ? 'You\'re on track to finish within budget, even with $gap more '
+              'spent than an even pace.'
           : 'You\'re on track — $gap under an even pace.',
     };
     return '📊 Budget: ${money(used)} of ${money(total)} used ($pct).\n'

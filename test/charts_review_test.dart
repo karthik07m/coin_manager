@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:coin_manager/db/account_db_helper.dart';
 import 'package:coin_manager/db/transaction_db_helper.dart';
 import 'package:coin_manager/models/account.dart';
+import 'package:coin_manager/models/category.dart';
 import 'package:coin_manager/models/category_amount.dart';
 import 'package:coin_manager/models/transaction.dart';
 import 'package:coin_manager/providers/account_provider.dart';
@@ -11,6 +12,7 @@ import 'package:coin_manager/providers/debt_provider.dart';
 import 'package:coin_manager/providers/settings_provider.dart';
 import 'package:coin_manager/providers/transaction_provider.dart';
 import 'package:coin_manager/screens/all_transactions_screen.dart';
+import 'package:coin_manager/utilities/constants.dart';
 import 'package:coin_manager/widgets/charts/accounts_pie_chart.dart';
 import 'package:coin_manager/widgets/charts/categories_pie_chart.dart';
 import 'package:coin_manager/widgets/transaction_item.dart';
@@ -53,6 +55,14 @@ class _Accounts extends AccountProvider {
 }
 
 class _Categories extends CategoryProvider {
+  @override
+  Map<int, Category> get categoryMap => {
+        1: Category(
+            id: 1,
+            name: 'Food',
+            icon: 'assets/categories/tea.png',
+            isExpense: true),
+      };
   @override
   Future<void> fetchAllCategories() async {}
 }
@@ -102,6 +112,34 @@ void main() {
     expect(result.first.color, red, reason: 'the first keeps its own');
     expect(result[1].color, const Color(0xFF1ABC9C));
     expect(result[2].color, blue);
+  });
+
+  test('slice labels are readable, and match the list', () {
+    double contrast(Color a, Color b) {
+      final l = [a.computeLuminance(), b.computeLuminance()]..sort();
+      return (l[1] + 0.05) / (l[0] + 0.05);
+    }
+
+    for (final slice in [...AppColors.categoryPalette, const Color(0xFF9E9E9E)]) {
+      final label = Color.alphaBlend(onSliceColor(slice), slice);
+      expect(contrast(label, slice), greaterThanOrEqualTo(4.3),
+          reason: '$slice');
+    }
+
+    // The test font draws every letter as a square, so 'Rent' is 48 wide.
+    String title(String name, double percent, {double middle = 0}) =>
+        sliceTitle(name, percent,
+            middle: middle,
+            inner: 60,
+            outer: 120,
+            style: const TextStyle(fontSize: 12));
+    expect(shareLabel(58.7), '59%');
+    expect(shareLabel(0.4), '<1%');
+    expect(title('Rent', 58.7), 'Rent\n59%');
+    expect(title('My Bank', 58.7), 'My\nBank\n59%');
+    expect(title('Checking', 58.7), '59%', reason: 'wider than the ring');
+    expect(title('Rent', 9), '9%');
+    expect(title('Rent', 4), '', reason: 'too thin for a label');
   });
 
   test('net worth trend ends at the shown net worth, not next month', () async {
@@ -253,9 +291,20 @@ void main() {
           reason: 'nothing to compare with');
     });
 
-    testWidgets('View Details leaves hidden categories out', (tester) async {
+    testWidgets('a row opens its transactions, under its own name',
+        (tester) async {
       await pump(tester, seven, rows: sevenRows);
       await tester.tap(find.text('Category 1'));
+      await tester.pumpAndSettle();
+      expect(listed(tester), ['c1']);
+      expect(
+          find.descendant(of: find.byType(AppBar), matching: find.text('Food')),
+          findsOneWidget);
+    });
+
+    testWidgets('View Details leaves hidden categories out', (tester) async {
+      await pump(tester, seven, rows: sevenRows);
+      await tester.tap(find.byType(Checkbox).first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('View Details'));
       await tester.pumpAndSettle();
@@ -315,10 +364,10 @@ void main() {
             ],
           ));
       expect(find.text('65%'), findsOneWidget);
-      expect(find.text('5.0%'), findsNWidgets(7));
+      expect(find.text('5%'), findsNWidgets(7));
       expect(drawn(tester), closeTo(1000, 0.01));
 
-      await tester.tap(find.text('Category 1'));
+      await tester.tap(find.byType(Checkbox).first);
       await tester.pumpAndSettle();
       expect(find.text('Hidden'), findsOneWidget);
       expect(drawn(tester), closeTo(350, 0.01));

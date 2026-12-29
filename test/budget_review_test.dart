@@ -71,6 +71,15 @@ class _Transactions extends TransactionProvider {
     DateTime? totalsStartDate,
     DateTime? totalsEndDate,
   }) async {}
+  @override
+  Future<List<Transaction>> getExpensesForRange({
+    required DateTime startDate,
+    required DateTime endDate,
+  }) async =>
+      rows
+          .where(
+              (t) => !t.date.isBefore(startDate) && !t.date.isAfter(endDate))
+          .toList();
 }
 
 Transaction _expense(double amount, DateTime date, {int account = 1}) =>
@@ -226,6 +235,20 @@ void main() {
               .controller!
               .text,
           '1000');
+      expect(sumOfCategoryFields(tester), closeTo(1000, 0.01));
+    });
+
+    testWidgets('Auto Fill covers what was spent last month', (tester) async {
+      final now = DateTime.now();
+      await pump(tester, const ManageBudgetScreen(),
+          rows: [_expense(900, DateTime(now.year, now.month - 1, 3))]);
+      await tester.enterText(find.byType(TextFormField).first, '1000');
+      await tester.pump();
+      await tester.tap(find.text('Auto Fill'));
+      await tester.pumpAndSettle();
+      final food =
+          tester.widget<TextFormField>(find.byType(TextFormField).at(1));
+      expect(double.parse(food.controller!.text), greaterThan(900));
       expect(sumOfCategoryFields(tester), closeTo(1000, 0.01));
     });
 

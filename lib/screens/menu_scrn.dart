@@ -284,8 +284,10 @@ class BottomNavBarState extends State<MenuScrn>
         ],
       ))),
       ]),
-      // AI (4) has its own input.
-      floatingActionButton: _selectedIndex == 4 || !_showAdd
+      // AI (4) has its own input. From 1140 wide the button sits in the
+      // margin beside the 900-wide content, so it never needs to hide.
+      floatingActionButton: _selectedIndex == 4 ||
+              (!_showAdd && context.screenWidth < 1140)
           ? null
           : FloatingActionButton(
               onPressed: () => Navigator.of(context).pushNamed(

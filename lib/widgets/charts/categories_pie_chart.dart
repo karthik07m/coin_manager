@@ -293,7 +293,7 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
                                         ),
                                         child: hasTouched
                                             ? Text(
-                                                '${selPct.toStringAsFixed(selPct < 10 ? 1 : 0)}% of spending',
+                                                '${shareLabel(selPct)} of spending',
                                                 style: AppTextStyles.bodySmall
                                                     .copyWith(
                                                   color: selColor,
@@ -371,14 +371,14 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
 
             return InkWell(
               onTap: () {
-                _setSelected(category.id, !isSelected);
+                HapticFeedback.selectionClick();
+                _openTransactions(category.ids);
               },
               borderRadius: BorderRadius.circular(16),
               child: AnimatedContainer(
                 duration: _selectionAnimationDuration,
                 curve: _selectionAnimationCurve,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                padding: const EdgeInsets.fromLTRB(2, 12, 14, 12),
                 decoration: BoxDecoration(
                   color: context.appBackground,
                   borderRadius: BorderRadius.circular(14),
@@ -391,11 +391,13 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
                 ),
                 child: Row(
                   children: [
-                    // Checkbox
+                    // Shows or hides it in the chart; the rest of the row
+                    // opens its transactions. Full-size touch target.
                     SizedBox(
-                      height: 24,
-                      width: 24,
+                      height: 48,
+                      width: 48,
                       child: Checkbox(
+                        semanticLabel: 'Show ${category.name} in the chart',
                         value: isSelected,
                         onChanged: (value) {
                           _setSelected(category.id, value == true);
@@ -406,7 +408,6 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
                         ),
                       ),
                     ),
-                    const SizedBox(width: 12),
                     // Icon
                     AnimatedContainer(
                       duration: _selectionAnimationDuration,
@@ -506,7 +507,7 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
                         const SizedBox(height: 2),
                         Text(
                           isSelected
-                              ? '${percentage < 10 ? percentage.toStringAsFixed(1) : percentage.round()}%'
+                              ? shareLabel(percentage)
                               : 'Hidden',
                           style: AppTextStyles.bodySmall.copyWith(
                             color: context.textSecondary,
@@ -516,24 +517,12 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
                         ),
                       ],
                     ),
-                    // Drill-down: row tap toggles the filter, this arrow
-                    // opens the transactions for just this category.
-                    const SizedBox(width: 4),
-                    InkWell(
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        _openTransactions(category.ids);
-                      },
-                      borderRadius: BorderRadius.circular(20),
-                      child: Padding(
-                        padding: const EdgeInsets.all(6),
-                        child: Icon(
-                          Icons.chevron_right_rounded,
-                          size: 20,
-                          color: (isSelected ? color : context.textSecondary)
-                              .withValues(alpha: 0.8),
-                        ),
-                      ),
+                    const SizedBox(width: 8),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 20,
+                      color: (isSelected ? color : context.textSecondary)
+                          .withValues(alpha: 0.8),
                     ),
                   ],
                 ),
@@ -680,6 +669,7 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
 
     final sections = <PieChartSectionData>[];
     final anim = _animation.value;
+    var before = 0.0; // Share of the slices already placed.
 
     // 2. Add real visible sections
     // They maintain relative proportions but scale with animation
@@ -691,35 +681,24 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
           totalVisible > 0 ? (cat.amount / totalVisible * 100) : 0.0;
 
       final color = cat.color;
+      final titleStyle = AppTextStyles.bodySmall.copyWith(
+        color: onSliceColor(color),
+        fontWeight: FontWeight.bold,
+        fontSize: isTouched ? 15 : 13, // Larger text when touched
+      );
 
       sections.add(PieChartSectionData(
         color: color,
         value: cat.amount,
         radius: radius,
-        // Percentage sits inside the slice; label slices down to 3%.
-        showTitle: percentage >= 3,
-        // Name only where the slice is wide enough to hold it; smaller
-        // slices keep the % alone and are identified by the list below.
-        title: percentage >= 15 && cat.name.length <= 8
-            ? '${cat.name}\n${percentage.toStringAsFixed(1)}%'
-            : percentage < 10
-                ? '${percentage.round()}%'
-                : '${percentage.toStringAsFixed(1)}%',
+        title: sliceTitle(cat.name, percentage,
+            middle: 270 + (before + percentage / 2) * 3.6,
+            inner: _centerSpaceRadius,
+            outer: _centerSpaceRadius + radius,
+            style: titleStyle,
+            textScaler: MediaQuery.textScalerOf(context)),
         titlePositionPercentageOffset: 0.5,
-        titleStyle: AppTextStyles.bodySmall.copyWith(
-          color: onSliceColor(color),
-          fontWeight: FontWeight.bold,
-          fontSize: isTouched ? 16 : 13, // Larger text when touched
-          shadows: isTouched
-              ? [
-                  const Shadow(
-                    color: Colors.black26,
-                    blurRadius: 4,
-                    offset: Offset(0, 1),
-                  )
-                ]
-              : null,
-        ),
+        titleStyle: titleStyle,
         // Category icon floats just outside the ring for major slices, and
         // enlarges on touch. Offset 1.35 keeps it clear of the in-slice %.
         badgeWidget: cat.id == otherSliceId
@@ -731,10 +710,22 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
                   )
                 : null)
             : (isTouched || (anim >= 0.99 && percentage.round() >= 6))
-            ? _buildBadge(cat.icon, color, large: isTouched)
+            ? SliceBadge(
+                color: color,
+                large: isTouched,
+                icon: (size) => Image.asset(
+                  cat.icon,
+                  width: size,
+                  height: size,
+                  fit: BoxFit.contain,
+                  errorBuilder: (context, error, stackTrace) =>
+                      Icon(Icons.category, size: size, color: color),
+                ),
+              )
             : null,
         badgePositionPercentageOffset: 1.35,
       ));
+      before += percentage;
     }
 
     // 3. Add Dummy section
@@ -760,41 +751,4 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
 
     return sections;
   }
-
-  /// Circular category icon that floats on the donut ring, ringed and
-  /// glowing in the slice's colour so it reads as belonging to that wedge.
-  Widget _buildBadge(String iconPath, Color color, {bool large = false}) {
-    final double size = large ? 40 : 32;
-    final double iconSize = large ? 20 : 16;
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 200),
-      curve: Curves.easeOut,
-      width: size,
-      height: size,
-      padding: EdgeInsets.all(large ? 8 : 6),
-      decoration: BoxDecoration(
-        color: context.appSurface,
-        shape: BoxShape.circle,
-        border: Border.all(color: color, width: 2),
-        boxShadow: [
-          BoxShadow(
-            color: color.withValues(alpha: 0.4),
-            blurRadius: large ? 12 : 7,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Image.asset(
-        iconPath,
-        width: iconSize,
-        height: iconSize,
-        fit: BoxFit.contain,
-        errorBuilder: (context, error, stackTrace) =>
-            Icon(Icons.category, size: iconSize, color: color),
-      ),
-    );
-  }
-
-
 }
-
