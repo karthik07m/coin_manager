@@ -26,7 +26,9 @@ File to upload: `build/app/outputs/bundle/release/app-release.aab`
 
 ## Data safety (Policy and programs > App content)
 
-The listing says "No data collected". That has to change with this release: Google counts data sent off the phone as collected, even when the feature is optional.
+The listing says "No data collected". That has to change with this release: Google counts data sent off the phone as collected, even when the feature is optional, and counts what built-in libraries send too.
+
+### Data collection and security
 
 | Question | Answer |
 |---|---|
@@ -34,20 +36,33 @@ The listing says "No data collected". That has to change with this release: Goog
 | All data encrypted in transit? | Yes |
 | Account creation | OAuth (Google sign-in) |
 | Delete account URL | https://coinlybudget.com/sync.html#delete |
+| Can users delete some data without deleting the account? | Yes, https://coinlybudget.com/privacy.html#choices |
 
-| Data type | Collected | Shared | Optional? | Purpose |
-|---|---|---|---|---|
-| Personal info: Name | Yes | No | Yes | Account management |
-| Personal info: Email address | Yes | No | Yes | App functionality, Account management |
-| Personal info: User IDs | Yes | No | Yes | App functionality, Account management |
-| Financial info: Other financial info | Yes | No | Yes | App functionality |
-| App activity: Other user-generated content (notes, categories, AI messages) | Yes | No | Yes | App functionality |
+### Data types
 
-None of it is processed only in memory: choose "No" for "processed ephemerally".
+For all of them: Collected yes, Shared no, Processed ephemerally no.
 
-Check these two yourself, because they depend on how you read Google's definitions:
-- Supabase and Anthropic are treated as service providers working for you, so "Shared" is No.
-- Receipt photos go only to the user's own Google Drive, when they turn on Drive backup. They are not listed above.
+| Data type | Required or optional | Purposes | Why |
+|---|---|---|---|
+| Personal info: Name | Optional | Account management | Google profile, on Cloud Sync sign-in |
+| Personal info: Email address | Optional | App functionality, Account management | Cloud Sync sign-in |
+| Personal info: User IDs | Optional | App functionality, Account management | Cloud Sync account ID; anonymous AI ID |
+| Financial info: Purchase history | Optional | App functionality | Synced transactions |
+| Financial info: Other financial info | Optional | App functionality | Income, balances, budgets, debts, goals |
+| App activity: App interactions | Required | App functionality, Analytics | Monthly AI request count; ML Kit scanner events |
+| App activity: Other user-generated content | Optional | App functionality | Notes, category names, AI messages |
+| App info and performance: Diagnostics | Required | Analytics | ML Kit: device model, speed, error codes |
+| Device or other IDs | Required | Analytics | ML Kit installation ID |
+
+Leave everything else unticked, including Location, Photos, Audio, Files, Crash logs, User payment info and Contacts.
+
+### Judgement calls
+
+- **Shared = No:** Supabase and Anthropic process data for Coinly, which Google calls a service provider. ML Kit is treated the same way.
+- **The three ML Kit rows are "Required":** receipt scanning is optional, but ML Kit has no off switch and starts with the app, so this is the cautious answer.
+- **Drive backup is not declared:** Google's help page exempts uploads the user sends to their own Drive when the developer never collects or accesses them.
+- **Voice is not declared:** Android's speech service handles the audio; Coinly gets only the text (covered by user-generated content).
+- Sources: https://support.google.com/googleplay/android-developer/answer/10787469 and https://developers.google.com/ml-kit/android-data-disclosure
 
 ## After it is live
 
