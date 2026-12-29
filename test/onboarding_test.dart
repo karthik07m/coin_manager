@@ -76,12 +76,7 @@ void main() {
   late _Budgets budgets;
   late SettingsProvider settings;
 
-  Future<void> settle(WidgetTester tester) async {
-    // The welcome icon pulses forever, so pumpAndSettle would never return.
-    for (var i = 0; i < 20; i++) {
-      await tester.pump(const Duration(milliseconds: 100));
-    }
-  }
+  Future<void> settle(WidgetTester tester) => tester.pumpAndSettle();
 
   Future<void> tap(WidgetTester tester, String text) async {
     await tester.ensureVisible(find.text(text).last);
@@ -89,10 +84,11 @@ void main() {
     await settle(tester);
   }
 
-  Future<void> openIncomeStep(WidgetTester tester) async {
+  Future<void> openIncomeStep(WidgetTester tester,
+      {Size size = const Size(600, 900), double textScale = 1}) async {
     SharedPreferences.setMockInitialValues({'isFirstLaunch': true});
     // The test font is about twice as wide as the real one.
-    tester.view.physicalSize = const Size(600, 900);
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     tester.platformDispatcher.localeTestValue = const Locale('en', 'GB');
@@ -113,12 +109,17 @@ void main() {
         onGenerateInitialRoutes: (_) => [
           MaterialPageRoute(builder: (_) => const OnboardingScreen()),
         ],
+        builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(textScale)),
+            child: child!),
         routes: {'/': (_) => const Text('home')},
       ),
     ));
     await settle(tester);
-    await tap(tester, 'Continue');
-    await tap(tester, 'Continue');
+    // The example month has played to its end.
+    expect(find.text('£2,483'), findsOneWidget);
+    await tap(tester, 'Get started');
   }
 
   Future<void> enterIncome(WidgetTester tester) async {
@@ -131,22 +132,20 @@ void main() {
     await tap(tester, 'Done');
   }
 
-  Future<void> finish(WidgetTester tester) async {
-    await tap(tester, "Let's go!");
-    await tap(tester, 'Maybe Later');
+  Future<void> finish(WidgetTester tester,
+      {String button = 'Finish setup'}) async {
+    await tap(tester, button);
+    await tap(tester, 'No thanks');
     expect(find.text('home'), findsOneWidget);
     expect(settings.isFirstLaunch, isFalse);
-    expect(settings.currencyCode, 'GBP');
+    // Reminders are on by default, so a no has to be saved.
+    expect(settings.enableNotifications, isFalse);
   }
 
   testWidgets('income can be skipped', (tester) async {
     await openIncomeStep(tester);
-    await tap(tester, 'Skip');
-    expect(find.text('Step 5 of 5'), findsOneWidget);
-    await tap(tester, 'Back');
-    expect(find.text('Step 3 of 5'), findsOneWidget);
-    await tap(tester, 'Skip');
-    await finish(tester);
+    await finish(tester, button: 'Skip for now');
+    expect(settings.currencyCode, 'GBP');
     expect(transactions.saved, isEmpty);
     expect(budgets.total, isNull);
   });
@@ -157,8 +156,9 @@ void main() {
     await enterIncome(tester);
     expect(find.text('Credit Card'), findsNothing);
     await tap(tester, 'Continue');
-    await tap(tester, 'Continue');
-    expect(find.text('Added to Bank Account'), findsOneWidget);
+    // The one category gets the whole budget: 4000 less 20%.
+    expect(find.text('Food'), findsOneWidget);
+    expect(find.text('£3,200'), findsNWidgets(2));
     await finish(tester);
     final income = transactions.saved.single;
     expect((income.amount, income.accountId, income.isRecurring),
@@ -174,7 +174,6 @@ void main() {
     await tap(tester, "Add this month's income");
     await tap(tester, 'Add it every month');
     await tap(tester, 'Continue');
-    await tap(tester, 'Continue');
     await finish(tester);
     final income = transactions.saved.single;
     final now = DateTime.now();
@@ -189,9 +188,41 @@ void main() {
     await enterIncome(tester);
     await tap(tester, "Add this month's income");
     await tap(tester, 'Continue');
-    await tap(tester, 'Continue');
     await finish(tester);
     expect(transactions.saved, isEmpty);
     expect(budgets.total, 3200);
+  });
+
+  testWidgets('another currency can be picked and Back keeps the answers',
+      (tester) async {
+    await openIncomeStep(tester);
+    await tap(tester, 'Currency');
+    await tester.enterText(find.byType(TextField), 'indian');
+    await settle(tester);
+    await tap(tester, 'Indian Rupee');
+    await enterIncome(tester);
+    await tap(tester, 'Continue');
+    expect(find.text('2 of 2'), findsOneWidget);
+
+    // The phone's own Back goes one step back instead of closing the app.
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.text('1 of 2'), findsOneWidget);
+    expect(find.text('₹4000'), findsOneWidget);
+    await tester.tap(find.byTooltip('Back'));
+    await settle(tester);
+    expect(find.text('I already use Coinly'), findsOneWidget);
+
+    await tap(tester, 'Get started');
+    await tap(tester, 'Continue');
+    await finish(tester);
+    expect(settings.currencyCode, 'INR');
+  });
+
+  testWidgets('fits a small phone with large text', (tester) async {
+    await openIncomeStep(tester, size: const Size(320, 568), textScale: 1.3);
+    await tap(tester, 'Skip for now');
+    await tap(tester, 'No thanks');
+    expect(tester.takeException(), isNull);
   });
 }

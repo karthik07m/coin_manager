@@ -14,7 +14,7 @@ import '../widgets/tappable.dart';
 
 /// Hero tint: a deeper wash of the accent than the page, so the card is the
 /// focal surface without going white or fully saturated.
-Color _cardColor(BuildContext context) => Color.alphaBlend(
+Color balanceCardColor(BuildContext context) => Color.alphaBlend(
     context.appAccent.withValues(alpha: context.isDark ? 0.12 : 0.2),
     context.appBackground);
 
@@ -23,7 +23,7 @@ Color _tileColor(BuildContext context) => Color.alphaBlend(
     context.isDark
         ? Colors.black.withValues(alpha: 0.22)
         : Colors.white.withValues(alpha: 0.5),
-    _cardColor(context));
+    balanceCardColor(context));
 
 class BalanceCard extends StatelessWidget {
   final double screenWidth;
@@ -80,7 +80,7 @@ class BalanceCard extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: AppDimensions.spacing16),
       child: Tappable(
-        color: _cardColor(context),
+        color: balanceCardColor(context),
         borderRadius: 28,
         pressedScale: 0.985,
         openPage: CalendarExpenseScreen(selectedMonth: selectedMonth),

@@ -44,7 +44,6 @@ dependencies:
   path: ^1.9.0
   math_expressions: ^3.0.0
   fl_chart: ^1.0.0
-  flutter_staggered_animations: ^1.1.1
   shared_preferences: ^2.5.3
   file_picker: ^10.3.8
   share_plus: ^12.0.1

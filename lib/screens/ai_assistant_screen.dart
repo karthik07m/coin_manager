@@ -50,6 +50,9 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
   bool _isListening = false;
   bool _hasText = false;
 
+  /// Scrolled up from the newest message, so a way back down is offered.
+  bool _awayFromEnd = false;
+
   Future<void> _toggleListening() async {
     if (_isListening) {
       await _speech.stop();
@@ -128,6 +131,22 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
     });
   }
 
+  /// One per message, so a long reply can be scrolled to its beginning.
+  final _rowKeys = Expando<GlobalKey>();
+
+  /// Runs on scrolling and when the chat grows or is cleared.
+  bool _onChatMoved(Notification n) {
+    final metrics = switch (n) {
+      ScrollNotification(depth: 0) => n.metrics,
+      ScrollMetricsNotification(depth: 0) => n.metrics,
+      _ => null,
+    };
+    if (metrics == null) return false;
+    final away = metrics.extentAfter > 240;
+    if (away != _awayFromEnd) setState(() => _awayFromEnd = away);
+    return false;
+  }
+
   @override
   void dispose() {
     _speech.stop();
@@ -141,8 +160,7 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
   /// the budget's own basis so the assistant quotes the number the budget
   /// screen shows.
   static ({double total, double spent, double outside, double projected})
-      monthBudget(
-      BuildContext context) {
+      monthBudget(BuildContext context) {
     final transactionProvider =
         Provider.of<TransactionProvider>(context, listen: false);
     final budgetProvider =
@@ -233,231 +251,205 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
   }
 
   void _scrollToBottom() {
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!_scrollController.hasClients) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
       final messages = context.read<AiAssistantProvider>().messages;
-      // A long review is read from its top, so it isn't chased to the end.
-      final isLong = messages.isNotEmpty && messages.last.text.length > 400;
-      // The list only estimates its length until the last row is built, so
-      // one scroll stopped short and hid a draft's Save button.
-      for (var i = 0; i < 3; i++) {
-        await _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
-          duration: AppDurations.fast,
-          curve: Curves.easeOutCubic,
-        );
-        if (isLong || !mounted || !_scrollController.hasClients) return;
-        if (_scrollController.position.extentAfter < 1) return;
+      // A long review is read from its top: the question goes to the top of
+      // the screen with the answer under it.
+      if (messages.length > 1 && messages.last.text.length > 400) {
+        final question =
+            _rowKeys[messages[messages.length - 2]]?.currentContext;
+        if (question != null) {
+          Scrollable.ensureVisible(question,
+              duration: AppDurations.fast, curve: Curves.easeOutCubic);
+          return;
+        }
       }
+      _scrollController.animateTo(
+        _scrollController.position.maxScrollExtent,
+        duration: AppDurations.fast,
+        curve: Curves.easeOutCubic,
+      );
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
     return Scaffold(
       backgroundColor: context.appBackground,
       appBar: AppBar(
-        titleSpacing: 0,
-        title: Padding(
-          padding: const EdgeInsets.only(left: 16),
-          child: Row(
-            children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                    color: context.appAccentSurface,
-                    borderRadius: BorderRadius.circular(12)),
-                child: Icon(Icons.auto_awesome,
-                    color: colorScheme.primary, size: 19),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Coinly Assistant',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTextStyles.bodyLarge.copyWith(
-                            color: context.textPrimary,
-                            fontWeight: FontWeight.w700)),
-                    Consumer2<SettingsProvider, AiAssistantProvider>(
-                      builder: (context, settings, ai, _) {
-                        // The monthly allowance used to be invisible until the
-                        // moment it ran out. Below a fifth left, say so here.
-                        final left = ai.creditsRemaining;
-                        final lowOnCredits =
-                            settings.aiAssistantEnabled && left != null && left <= 20;
-                        final unreachable =
-                            settings.aiAssistantEnabled && ai.cloudUnreachable;
-                        return Text(
-                          lowOnCredits
-                              ? '$left cloud AI request${left == 1 ? '' : 's'} left this month'
-                              : unreachable
-                                  ? 'Cloud AI unreachable · basics still work'
-                                  : settings.aiAssistantEnabled
-                                      ? 'Plain-English questions · cloud AI on'
-                                      : 'Works offline · on your phone',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppTextStyles.caption.copyWith(
-                            color: lowOnCredits || unreachable
-                                ? AppColors.warning
-                                : context.textSecondary,
-                          ),
-                        );
-                      },
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
+        backgroundColor: context.appBackground,
+        elevation: 0,
+        title: Consumer2<SettingsProvider, AiAssistantProvider>(
+          builder: (context, settings, ai, _) {
+            // The monthly allowance used to be invisible until the moment it
+            // ran out. Below a fifth left, say so here.
+            final left = ai.creditsRemaining;
+            final notice = !settings.aiAssistantEnabled
+                ? null
+                : left != null && left <= 20
+                    ? '$left cloud AI request${left == 1 ? '' : 's'} left this month'
+                    : ai.cloudUnreachable
+                        ? 'Cloud AI unreachable · basics still work'
+                        : null;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Assistant'),
+                if (notice != null)
+                  Text(
+                    notice,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTextStyles.caption
+                        .copyWith(color: AppColors.warning),
+                  ),
+              ],
+            );
+          },
         ),
         actions: [
-          Consumer2<SettingsProvider, AiAssistantProvider>(
-            builder: (context, settings, ai, child) {
-              return PopupMenuButton<String>(
-                tooltip: 'More',
-                icon: const Icon(Icons.more_vert_rounded),
-                onSelected: (value) {
-                  switch (value) {
-                    case 'cloud':
-                      settings.toggleAiAssistant(!settings.aiAssistantEnabled);
-                    case 'clear':
-                      ai.clearMessages();
-                    case 'help':
-                      _submitPrompt('Help');
-                  }
-                },
-                itemBuilder: (context) => [
-                  CheckedPopupMenuItem(
-                    value: 'cloud',
-                    checked: settings.aiAssistantEnabled,
-                    child: const Text('Cloud AI for wording I miss'),
+          Consumer<AiAssistantProvider>(
+            builder: (context, ai, _) => ai.messages.isEmpty
+                ? const SizedBox.shrink()
+                : IconButton(
+                    tooltip: 'New chat',
+                    icon: const Icon(Icons.add_comment_outlined),
+                    onPressed: ai.isLoading ? null : ai.clearMessages,
                   ),
-                  const PopupMenuItem(
-                    value: 'help',
-                    child: ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.help_outline_rounded),
-                      title: Text('What can I ask?'),
-                    ),
+          ),
+          Consumer<SettingsProvider>(
+            builder: (context, settings, _) => PopupMenuButton<String>(
+              tooltip: 'More',
+              icon: const Icon(Icons.more_vert_rounded),
+              onSelected: (value) {
+                switch (value) {
+                  case 'cloud':
+                    settings.toggleAiAssistant(!settings.aiAssistantEnabled);
+                  case 'help':
+                    _submitPrompt('Help');
+                }
+              },
+              itemBuilder: (context) => [
+                CheckedPopupMenuItem(
+                  value: 'cloud',
+                  checked: settings.aiAssistantEnabled,
+                  child: const Text('Cloud AI for wording I miss'),
+                ),
+                const PopupMenuItem(
+                  value: 'help',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.help_outline_rounded),
+                    title: Text('What can I ask?'),
                   ),
-                  PopupMenuItem(
-                    value: 'clear',
-                    enabled: ai.messages.isNotEmpty && !ai.isLoading,
-                    child: const ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.delete_sweep_outlined),
-                      title: Text('Clear chat'),
-                    ),
-                  ),
-                ],
-              );
-            },
+                ),
+              ],
+            ),
           ),
         ],
       ),
       body: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 840),
-          child: Column(
-            children: [
-              Expanded(
-                child: Consumer<AiAssistantProvider>(
-                  builder: (context, provider, child) {
-                    if (provider.messages.isEmpty) {
-                      return _buildEmptyState(context);
-                    }
-
-                    return _buildConversation(context, provider);
-                  },
+          constraints: const BoxConstraints(maxWidth: 720),
+          child: Consumer<AiAssistantProvider>(
+            builder: (context, provider, _) => Column(
+              children: [
+                Expanded(
+                  child: provider.messages.isEmpty
+                      ? _buildEmptyState(context)
+                      : Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            NotificationListener<Notification>(
+                              onNotification: _onChatMoved,
+                              child: _buildConversation(context, provider),
+                            ),
+                            if (_awayFromEnd)
+                              Container(
+                                alignment: Alignment.bottomCenter,
+                                padding: const EdgeInsets.only(bottom: 4),
+                                child: IconButton.filledTonal(
+                                  tooltip: 'Go to latest',
+                                  icon: const Icon(Icons.arrow_downward_rounded,
+                                      size: 20),
+                                  onPressed: () => _scrollController.animateTo(
+                                    _scrollController.position.maxScrollExtent,
+                                    duration: AppDurations.fast,
+                                    curve: Curves.easeOutCubic,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
                 ),
-              ),
-              _buildInputBar(context),
-            ],
+                _buildComposer(context, provider),
+              ],
+            ),
           ),
         ),
       ),
     );
   }
 
+  /// A greeting and a few things to tap, like other chat apps. The rest of
+  /// what it can do is one tap away, in "What can you do?".
   Widget _buildEmptyState(BuildContext context) {
-    // Chips only. The old "Quick actions" grid prefilled a word ("Add expense
-    // ") into the input and left the user to type the rest, which is slower
-    // than just typing "coffee 5".
     final settings = context.watch<SettingsProvider>();
-    final cloudUnreachable = context.watch<AiAssistantProvider>().cloudUnreachable;
     final ex = AiAssistantProvider.examplesFor(settings.currencyCode);
-
-    Widget chips(List<String> prompts) => Wrap(
-          spacing: AppDimensions.spacing8,
-          runSpacing: AppDimensions.spacing8,
-          children: [
-            for (final prompt in prompts)
-              _SuggestionChip(
-                label: prompt,
-                onTap: () => _submitPrompt(prompt),
-              ),
-          ],
-        );
-    Widget caption(String text) => Center(
-          child: Text(
-            text,
-            textAlign: TextAlign.center,
-            style: AppTextStyles.caption.copyWith(
-              color: context.textSecondary,
-              letterSpacing: 0,
-            ),
-          ),
-        );
-
-    // Logging was only a grey caption under nine analysis questions, so a
-    // new user never saw the chat's most useful trick.
-    final log = [
-      _SectionLabel('Log spending'),
-      const SizedBox(height: AppDimensions.spacing12),
-      chips(['Coffee ${ex.coffee}', 'Lunch ${ex.lunch} yesterday']),
-      const SizedBox(height: AppDimensions.spacing8),
-      caption('Or type your own. Nothing is saved until you tap Save.'),
-    ];
-    final ask = [
-      _SectionLabel('Ask about your money'),
-      const SizedBox(height: AppDimensions.spacing12),
-      chips(_starterQuestions),
-    ];
-    // With an empty ledger every question answers "nothing recorded", so a
+    // With an empty ledger most questions answer "nothing recorded", so a
     // new user starts with logging.
     final isNew = context.watch<TransactionProvider>().transactions.isEmpty;
+    final prompts = [
+      if (isNew) (Icons.add_rounded, 'Lunch ${ex.lunch} yesterday'),
+      if (!isNew)
+        (Icons.receipt_long_outlined, 'How much did I spend this week?'),
+      (Icons.account_balance_wallet_outlined, 'How\'s my budget?'),
+      (Icons.add_rounded, 'Coffee ${ex.coffee}'),
+      (Icons.auto_awesome_outlined, 'What can you do?'),
+    ];
 
-    return ListView(
-      padding: const EdgeInsets.all(AppDimensions.spacing16),
-      children: [
-        Text(
-          'Ask about your money, or log spending in plain words.',
-          style: AppTextStyles.bodyMedium.copyWith(
-            color: context.textPrimary,
-            letterSpacing: 0,
+    return LayoutBuilder(
+      builder: (context, box) => SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: box.maxHeight),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const SizedBox.shrink(),
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 16, vertical: AppDimensions.spacing24),
+                child: Text(
+                  'What can I help with?',
+                  textAlign: TextAlign.center,
+                  style: AppTextStyles.h2.copyWith(color: context.textPrimary),
+                ),
+              ),
+              Column(
+                children: [
+                  for (final (icon, label) in prompts)
+                    ListTile(
+                      onTap: () => _submitPrompt(label),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16)),
+                      minTileHeight: 48,
+                      horizontalTitleGap: 12,
+                      leading:
+                          Icon(icon, size: 22, color: context.textSecondary),
+                      title: Text(
+                        label,
+                        style: _chatText.copyWith(color: context.textPrimary),
+                      ),
+                    ),
+                ],
+              ),
+            ],
           ),
         ),
-        const SizedBox(height: AppDimensions.spacing20),
-        ...(isNew ? log : ask),
-        const SizedBox(height: AppDimensions.spacing20),
-        ...(isNew ? ask : log),
-        const SizedBox(height: AppDimensions.spacing20),
-        caption(!settings.aiAssistantEnabled
-            ? 'On-device mode · Your commands stay on your phone'
-            : cloudUnreachable
-                ? 'Cloud AI can\'t be reached right now. Everything above '
-                    'still works on your phone.'
-                : 'Cloud AI reads free-form questions the phone can\'t. '
-                    'Turn it off in the menu above.'),
-      ],
+      ),
     );
   }
 
@@ -465,364 +457,274 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
     BuildContext context,
     AiAssistantProvider provider,
   ) {
-    return ListView.builder(
+    // ponytail: every row is built, so scrolling lands exactly; go back to a
+    // lazy list if chats ever run to hundreds of messages.
+    return SingleChildScrollView(
       controller: _scrollController,
-      padding: const EdgeInsets.fromLTRB(
-        AppDimensions.spacing16,
-        AppDimensions.spacing12,
-        AppDimensions.spacing16,
-        AppDimensions.spacing20,
-      ),
-      itemCount: provider.messages.length + (provider.isLoading ? 1 : 0),
-      itemBuilder: (context, index) {
-        if (index == provider.messages.length) {
-          return _buildTypingBubble(context);
-        }
-
-        final message = provider.messages[index];
-        final isLast = index == provider.messages.length - 1;
-        final previous = index > 0 ? provider.messages[index - 1] : null;
-        // Group consecutive assistant messages: only the first shows the
-        // avatar, which keeps a long answer + follow-up from looking like
-        // two speakers.
-        final showAvatar = message.role == AiMessageRole.assistant &&
-            (previous == null || previous.role != AiMessageRole.assistant);
-        final bubble = _buildMessage(
-          context,
-          message,
-          provider.pendingDraft != null,
-          showAvatar: showAvatar,
-        );
-
-        final showSuggestions = isLast &&
-            !provider.isLoading &&
-            message.role == AiMessageRole.assistant &&
-            message.suggestions.isNotEmpty &&
-            provider.pendingDraft == null;
-
-        final content = showSuggestions
-            ? Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  bubble,
-                  // Wrap, not a fixed-height horizontal list: the old 36px
-                  // row was shorter than a chip (24px padding + a 12px line),
-                  // so every follow-up was clipped top and bottom — worse at
-                  // larger system text — and chips past the edge were hidden.
-                  Padding(
-                    padding: const EdgeInsets.only(
-                      left: 40,
-                      bottom: AppDimensions.spacing12,
-                    ),
-                    child: Wrap(
-                      spacing: AppDimensions.spacing8,
-                      runSpacing: AppDimensions.spacing8,
-                      children: [
-                        for (final chip in message.suggestions)
-                          _SuggestionChip(
-                            label: chip,
-                            onTap: () {
-                              if (chip == AiAssistantProvider.openChartsChip &&
-                                  widget.onOpenCharts != null) {
-                                widget.onOpenCharts!();
-                              } else {
-                                _submitPrompt(chip);
-                              }
-                            },
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-              )
-            : bubble;
-
-        // Animate only freshly arrived messages, not ones scrolled back
-        // into view.
-        final isRecent =
-            DateTime.now().difference(message.createdAt).inMilliseconds < 400;
-        if (!isRecent) return content;
-
-        return TweenAnimationBuilder<double>(
-          tween: Tween(begin: 0, end: 1),
-          duration: const Duration(milliseconds: 280),
-          curve: Curves.easeOutCubic,
-          builder: (context, value, child) => Opacity(
-            opacity: value,
-            child: Transform.translate(
-              offset: Offset(0, 12 * (1 - value)),
-              child: child,
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final message in provider.messages)
+            _buildRow(context, message, provider),
+          if (provider.isLoading)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Semantics(
+                  label: 'Thinking',
+                  child: _TypingDots(color: context.textSecondary),
+                ),
+              ),
             ),
-          ),
-          child: content,
-        );
-      },
+        ],
+      ),
     );
   }
 
-  Widget _buildMessage(
+  Widget _buildRow(
     BuildContext context,
     AiAssistantMessage message,
-    bool hasActiveDraft, {
-    required bool showAvatar,
+    AiAssistantProvider provider,
+  ) {
+    final content = KeyedSubtree(
+      key: _rowKeys[message] ??= GlobalKey(),
+      child: message.role == AiMessageRole.user
+          ? _buildUserMessage(context, message)
+          : _buildReply(
+              context,
+              message,
+              provider,
+              isLast: identical(message, provider.messages.last),
+            ),
+    );
+
+    // Animate only a message that has just arrived.
+    final isRecent =
+        DateTime.now().difference(message.createdAt).inMilliseconds < 400;
+    if (!isRecent || MediaQuery.of(context).disableAnimations) return content;
+
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+      builder: (context, value, child) => Opacity(
+        opacity: value,
+        child: Transform.translate(
+          offset: Offset(0, 12 * (1 - value)),
+          child: child,
+        ),
+      ),
+      child: content,
+    );
+  }
+
+  void _copy(AiAssistantMessage message) {
+    HapticFeedback.selectionClick();
+    Clipboard.setData(ClipboardData(text: message.text.replaceAll('**', '')));
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(const SnackBar(
+        content: Text('Copied'),
+        duration: Duration(seconds: 1),
+      ));
+  }
+
+  Widget _buildUserMessage(BuildContext context, AiAssistantMessage message) {
+    return LayoutBuilder(
+      builder: (context, box) => Align(
+        alignment: Alignment.centerRight,
+        child: Container(
+          margin: const EdgeInsets.symmetric(vertical: 12),
+          constraints: BoxConstraints(maxWidth: box.maxWidth * 0.8),
+          child: Material(
+            color: context.appAccentSurface,
+            borderRadius: BorderRadius.circular(22),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onLongPress: () => _copy(message),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                child: Text(
+                  message.text,
+                  style: _chatText.copyWith(color: context.textPrimary),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// A reply is plain text on the page, the full width of the chat.
+  Widget _buildReply(
+    BuildContext context,
+    AiAssistantMessage message,
+    AiAssistantProvider provider, {
+    required bool isLast,
   }) {
-    final isUser = message.role == AiMessageRole.user;
-    final draft = message.transactionDraft;
-    final colorScheme = Theme.of(context).colorScheme;
-    final maxWidth = MediaQuery.of(context).size.width >= 700
-        ? 560.0
-        : MediaQuery.of(context).size.width * 0.86;
+    final showDraft =
+        message.transactionDraft != null && provider.pendingDraft != null;
+    final showSuggestions = isLast &&
+        !provider.isLoading &&
+        message.suggestions.isNotEmpty &&
+        provider.pendingDraft == null;
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: AppDimensions.spacing8),
-      child: Row(
-        mainAxisAlignment:
-            isUser ? MainAxisAlignment.end : MainAxisAlignment.start,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (!isUser) ...[
-            showAvatar
-                ? _MessageAvatar(
-                    icon: Icons.auto_awesome,
-                    color: colorScheme.primary,
-                  )
-                : const SizedBox(width: 32),
-            const SizedBox(width: AppDimensions.spacing8),
-          ],
-          Flexible(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: maxWidth),
-              child: Material(
-                color: isUser ? colorScheme.primary : context.appSurface,
-                borderRadius: BorderRadius.only(
-                  topLeft: const Radius.circular(AppDimensions.radiusMedium),
-                  topRight: const Radius.circular(AppDimensions.radiusMedium),
-                  bottomLeft: Radius.circular(
-                    isUser ? AppDimensions.radiusMedium : 6,
-                  ),
-                  bottomRight: Radius.circular(
-                    isUser ? 6 : AppDimensions.radiusMedium,
-                  ),
-                ),
-                child: InkWell(
-                  borderRadius:
-                      BorderRadius.circular(AppDimensions.radiusMedium),
-                  onLongPress: () {
-                    HapticFeedback.selectionClick();
-                    Clipboard.setData(
-                      ClipboardData(text: message.text.replaceAll('**', '')),
-                    );
-                    ScaffoldMessenger.of(context)
-                      ..hideCurrentSnackBar()
-                      ..showSnackBar(const SnackBar(
-                        content: Text('Copied'),
-                        duration: Duration(seconds: 1),
-                      ));
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _MessageText(
-                          message.text,
-                          style: AppTextStyles.bodyMedium.copyWith(
-                            color: isUser ? Colors.white : context.textPrimary,
-                            height: 1.45,
-                            letterSpacing: 0,
-                          ),
-                        ),
-                        if (message.more != null)
-                          TextButton(
-                            style: TextButton.styleFrom(
-                              padding: EdgeInsets.zero,
-                              minimumSize: const Size(0, 36),
-                            ),
-                            onPressed: () => context
-                                .read<AiAssistantProvider>()
-                                .showMore(message),
-                            child: Text(
-                              'Show ${'\n'.allMatches(message.more!).length + 1} more',
-                            ),
-                          ),
-                        if (draft != null && hasActiveDraft) ...[
-                          const SizedBox(height: AppDimensions.spacing12),
-                          const _TransactionDraftCard(),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 4),
+        _MessageText(
+          message.text,
+          style: _chatText.copyWith(color: context.textPrimary),
+        ),
+        if (message.more != null)
+          TextButton(
+            style: TextButton.styleFrom(
+              padding: EdgeInsets.zero,
+              minimumSize: const Size(0, 48),
+            ),
+            onPressed: () => provider.showMore(message),
+            child: Text(
+              'Show ${'\n'.allMatches(message.more!).length + 1} more',
             ),
           ),
-        ],
-      ),
+        if (showDraft)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 12),
+            child: _TransactionDraftCard(),
+          )
+        else
+          // Pulled left so the icon, not its touch area, lines up with the text.
+          Transform.translate(
+            offset: const Offset(-15, 0),
+            child: IconButton(
+              tooltip: 'Copy',
+              icon: Icon(Icons.copy_rounded,
+                  size: 18, color: context.textSecondary),
+              onPressed: () => _copy(message),
+            ),
+          ),
+        if (showSuggestions)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Wrap(
+              spacing: 8, // rows are already apart by the 48dp touch areas
+              children: [
+                for (final chip in message.suggestions)
+                  _SuggestionChip(
+                    label: chip,
+                    onTap: () {
+                      if (chip == AiAssistantProvider.openChartsChip &&
+                          widget.onOpenCharts != null) {
+                        widget.onOpenCharts!();
+                      } else {
+                        _submitPrompt(chip);
+                      }
+                    },
+                  ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 
-  Widget _buildTypingBubble(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: AppDimensions.spacing12),
-      child: Row(
-        children: [
-          _MessageAvatar(
-            icon: Icons.auto_awesome,
-            color: Theme.of(context).colorScheme.primary,
-          ),
-          const SizedBox(width: AppDimensions.spacing8),
-          Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppDimensions.spacing16,
-              vertical: 14,
-            ),
-            decoration: BoxDecoration(
-              color: context.appSurface,
-              borderRadius: const BorderRadius.only(
-                topLeft: Radius.circular(AppDimensions.radiusMedium),
-                topRight: Radius.circular(AppDimensions.radiusMedium),
-                bottomLeft: Radius.circular(6),
-                bottomRight: Radius.circular(AppDimensions.radiusMedium),
-              ),
-            ),
-            child: _TypingDots(
-              color: Theme.of(context).colorScheme.primary,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildInputBar(BuildContext context) {
-    final bottomPadding =
-        widget.reserveBottomNavigationSpace ? AppDimensions.spacing16 : 0.0;
+  /// One rounded box holding the text, the microphone and Send.
+  Widget _buildComposer(BuildContext context, AiAssistantProvider provider) {
     final colorScheme = Theme.of(context).colorScheme;
+    final settings = context.watch<SettingsProvider>();
+    final canSend = _hasText && !provider.isLoading;
 
     return SafeArea(
       top: false,
-      child: Container(
+      child: Padding(
         padding: EdgeInsets.fromLTRB(
-          AppDimensions.spacing12,
-          AppDimensions.spacing8,
-          AppDimensions.spacing12,
-          AppDimensions.spacing12 + bottomPadding,
-        ),
-        decoration: BoxDecoration(
-          color: context.appBackground,
-          border: Border(
-            top: BorderSide(color: context.appBorder.withValues(alpha: 0.6)),
-          ),
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
+            12, 4, 12, 12 + (widget.reserveBottomNavigationSpace ? 16 : 0)),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Expanded(
-              child: Consumer<AiAssistantProvider>(
-                builder: (context, provider, child) {
-                  return AnimatedContainer(
-                    duration: AppDurations.fast,
-                    decoration: BoxDecoration(
-                      color: context.appSurface,
-                      borderRadius: BorderRadius.circular(24),
-                      border: Border.all(
-                        color: _isListening
-                            ? AppColors.negative.withValues(alpha: 0.6)
-                            : context.appBorder,
+            AnimatedContainer(
+              duration: AppDurations.fast,
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                color: context.appSurface,
+                borderRadius: BorderRadius.circular(28),
+                border: Border.all(
+                  color: _isListening
+                      ? AppColors.negative.withValues(alpha: 0.6)
+                      : context.appBorder,
+                ),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _controller,
+                      focusNode: _inputFocusNode,
+                      minLines: 1,
+                      maxLines: 5,
+                      textCapitalization: TextCapitalization.sentences,
+                      textInputAction: TextInputAction.send,
+                      onSubmitted: (_) => _send(),
+                      style: _chatText.copyWith(color: context.textPrimary),
+                      decoration: InputDecoration(
+                        hintText: _isListening
+                            ? 'Listening…'
+                            : 'Ask or add an expense',
+                        // One line, ellipsized: under Inter's wider metrics
+                        // the hint wrapped and grew the bar.
+                        hintMaxLines: 1,
+                        hintStyle: _chatText.copyWith(
+                          color: _isListening
+                              ? AppColors.negative
+                              : context.textSecondary,
+                        ),
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        filled: false,
+                        isDense: true,
+                        contentPadding:
+                            const EdgeInsets.fromLTRB(16, 13, 8, 13),
                       ),
                     ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _controller,
-                            focusNode: _inputFocusNode,
-                            minLines: 1,
-                            maxLines: 4,
-                            textCapitalization: TextCapitalization.sentences,
-                            textInputAction: TextInputAction.send,
-                            onSubmitted: (_) =>
-                                provider.isLoading ? null : _send(),
-                            style: AppTextStyles.bodyMedium.copyWith(
-                              color: context.textPrimary,
-                              letterSpacing: 0,
-                            ),
-                            decoration: InputDecoration(
-                              hintText: _isListening
-                                  ? 'Listening…'
-                                  : 'Try "coffee ${AiAssistantProvider.examplesFor(context.watch<SettingsProvider>().currencyCode).coffee}" or "how\'s my budget?"',
-                              // One line, ellipsized: under Inter's wider
-                              // metrics the hint wrapped and grew the bar.
-                              hintMaxLines: 1,
-                              hintStyle: AppTextStyles.bodyMedium.copyWith(
-                                color: _isListening
-                                    ? AppColors.negative
-                                    : context.textSecondary,
-                                letterSpacing: 0,
-                              ),
-                              border: InputBorder.none,
-                              enabledBorder: InputBorder.none,
-                              focusedBorder: InputBorder.none,
-                              filled: false,
-                              isDense: true,
-                              contentPadding: const EdgeInsets.fromLTRB(
-                                18,
-                                12,
-                                8,
-                                12,
-                              ),
-                            ),
-                          ),
-                        ),
-                        // Voice input: tap to speak, the transcript auto-sends.
-                        _PulsingMic(
-                          listening: _isListening,
-                          onTap: _toggleListening,
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-            ),
-            const SizedBox(width: AppDimensions.spacing8),
-            Consumer<AiAssistantProvider>(
-              builder: (context, provider, child) {
-                final canSend = _hasText && !provider.isLoading;
-                return AnimatedContainer(
-                  duration: AppDurations.fast,
-                  width: 48,
-                  height: 48,
-                  decoration: BoxDecoration(
-                    color: canSend
-                        ? colorScheme.primary
-                        : colorScheme.surfaceContainerHighest,
-                    shape: BoxShape.circle,
                   ),
-                  child: IconButton(
+                  // Voice input: tap to speak, the transcript auto-sends.
+                  _PulsingMic(
+                    listening: _isListening,
+                    onTap: _toggleListening,
+                  ),
+                  IconButton.filled(
                     onPressed: canSend ? _send : null,
                     tooltip: 'Send',
-                    icon: provider.isLoading
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : Icon(Icons.arrow_upward_rounded,
-                            color: canSend
-                                ? colorScheme.onPrimary
-                                : colorScheme.onSurfaceVariant),
+                    style: IconButton.styleFrom(
+                      fixedSize: const Size.square(40),
+                      minimumSize: const Size.square(40),
+                      backgroundColor: colorScheme.primary,
+                      foregroundColor: colorScheme.onPrimary,
+                    ),
+                    icon: const Icon(Icons.arrow_upward_rounded, size: 22),
                   ),
-                );
-              },
+                ],
+              ),
             ),
+            if (provider.messages.isEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                child: Text(
+                  settings.aiAssistantEnabled
+                      ? 'Nothing is saved until you tap Save.'
+                      : 'Works on this device. Nothing is saved until you tap Save.',
+                  textAlign: TextAlign.center,
+                  style: AppTextStyles.bodySmall
+                      .copyWith(color: context.textSecondary),
+                ),
+              ),
           ],
         ),
       ),
@@ -830,32 +732,15 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
   }
 }
 
-const _starterQuestions = [
-  'What can you do?',
-  'How much did I spend this week?',
-  'How\'s my budget?',
-  'What\'s my net worth?',
-  'My spending habits',
-  'Compare this month vs last',
-  'Upcoming bills',
-];
-
-class _SectionLabel extends StatelessWidget {
-  final String text;
-  const _SectionLabel(this.text);
-
-  @override
-  Widget build(BuildContext context) {
-    return Text(
-      text,
-      style: AppTextStyles.bodySmall.copyWith(
-        color: context.textSecondary,
-        fontWeight: FontWeight.w700,
-        letterSpacing: 0.4,
-      ),
-    );
-  }
-}
+/// Reading size for the chat: a step up from the app's 14, as replies are
+/// read as prose rather than scanned.
+const _chatText = TextStyle(
+  fontFamily: 'Inter', // list tiles would swap in their own
+  fontSize: 16,
+  fontWeight: FontWeight.w400,
+  height: 1.5,
+  letterSpacing: 0,
+);
 
 /// Renders `**bold**` spans; everything else is plain text.
 class _MessageText extends StatelessWidget {
@@ -892,28 +777,18 @@ class _SuggestionChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: context.appSurface,
-      borderRadius: BorderRadius.circular(18),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(18),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
-            border: context.cardBorder,
-          ),
-          child: Text(
-            label,
-            style: AppTextStyles.bodySmall.copyWith(
-              color: context.textPrimary,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 0,
-            ),
-          ),
-        ),
+    return OutlinedButton(
+      onPressed: onTap,
+      style: OutlinedButton.styleFrom(
+        foregroundColor: context.textPrimary,
+        side: BorderSide(color: context.appBorder),
+        shape: const StadiumBorder(),
+        minimumSize: const Size(0, 40),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        textStyle:
+            _chatText.copyWith(fontSize: 14, fontWeight: FontWeight.w500),
       ),
+      child: Text(label),
     );
   }
 }
@@ -959,7 +834,6 @@ class _PulsingMicState extends State<_PulsingMic>
     return AnimatedBuilder(
       animation: _pulse,
       builder: (context, child) => Container(
-        margin: const EdgeInsets.all(4),
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           color: widget.listening
@@ -971,12 +845,12 @@ class _PulsingMicState extends State<_PulsingMic>
       child: IconButton(
         onPressed: widget.onTap,
         tooltip: widget.listening ? 'Stop listening' : 'Speak a command',
-        visualDensity: VisualDensity.compact,
         icon: Icon(
           widget.listening ? Icons.mic_rounded : Icons.mic_none_rounded,
           color: color,
           // The tooltip alone didn't reach TalkBack.
-          semanticLabel: widget.listening ? 'Stop listening' : 'Speak a command',
+          semanticLabel:
+              widget.listening ? 'Stop listening' : 'Speak a command',
         ),
       ),
     );
@@ -1048,33 +922,8 @@ class _TypingDotsState extends State<_TypingDots>
   }
 }
 
-class _MessageAvatar extends StatelessWidget {
-  final IconData icon;
-  final Color color;
-
-  const _MessageAvatar({
-    required this.icon,
-    required this.color,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 32,
-      height: 32,
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [color, color.withValues(alpha: 0.65)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Icon(icon, color: Colors.white, size: 16),
-    );
-  }
-}
-
+/// The expense or income the chat is about to add: what it understood at a
+/// glance, with every part tappable to change.
 class _TransactionDraftCard extends StatefulWidget {
   const _TransactionDraftCard();
 
@@ -1132,24 +981,26 @@ class _TransactionDraftCardState extends State<_TransactionDraftCard> {
             .where((category) => category.isExpense == activeDraft.isExpense)
             .toList();
         final accounts = accountProvider.accounts;
-        final categoryValue = matchingCategories.any(
-          (category) => category.id == activeDraft.categoryId,
-        )
-            ? activeDraft.categoryId
-            : null;
-        final accountValue = accounts.any(
-          (account) => account.id == activeDraft.accountId,
-        )
-            ? activeDraft.accountId
-            : null;
+        final category = matchingCategories
+            .where((c) => c.id == activeDraft.categoryId)
+            .firstOrNull;
+        final account =
+            accounts.where((a) => a.id == activeDraft.accountId).firstOrNull;
         final typeColor =
             activeDraft.isExpense ? AppColors.negative : AppColors.positive;
+        final titleStyle = AppTextStyles.bodyLarge.copyWith(
+          color: context.textPrimary,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0,
+        );
+        final amountStyle = AppTextStyles.h3
+            .copyWith(color: typeColor, fontWeight: FontWeight.w700);
 
         return Container(
-          padding: const EdgeInsets.all(AppDimensions.spacing12),
+          padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: context.appBackground.withValues(alpha: 0.72),
-            borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
+            color: context.appSurface,
+            borderRadius: BorderRadius.circular(20),
             border: Border.all(color: context.appBorder),
           ),
           child: Column(
@@ -1157,216 +1008,166 @@ class _TransactionDraftCardState extends State<_TransactionDraftCard> {
             children: [
               Row(
                 children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: typeColor.withValues(alpha: 0.14),
-                      borderRadius:
-                          BorderRadius.circular(AppDimensions.radiusSmall),
-                    ),
-                    child: Icon(
-                      activeDraft.isExpense
-                          ? Icons.trending_down_rounded
-                          : Icons.trending_up_rounded,
-                      color: typeColor,
-                      size: AppDimensions.iconMedium,
+                  CircleAvatar(
+                    radius: 22,
+                    backgroundColor: context.appAccentSurface,
+                    child: Image.asset(
+                      category?.icon ?? 'assets/categories/other.png',
+                      width: 24,
+                      height: 24,
+                      errorBuilder: (_, __, ___) => Icon(
+                          Icons.category_outlined,
+                          color: context.textSecondary),
                     ),
                   ),
-                  const SizedBox(width: AppDimensions.spacing12),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          'Review & save',
-                          style: AppTextStyles.bodyLarge.copyWith(
-                            color: context.textPrimary,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 0,
+                        Semantics(
+                          label: 'Title',
+                          child: TextField(
+                            controller: _titleController,
+                            focusNode: _titleFocusNode,
+                            textInputAction: TextInputAction.next,
+                            style: titleStyle,
+                            decoration: _plainField('Title', titleStyle),
+                            onChanged: aiProvider.updatePendingTitle,
                           ),
                         ),
                         Text(
-                          'Tap any field to change it',
-                          style: AppTextStyles.caption.copyWith(
-                            color: context.textSecondary,
-                            letterSpacing: 0,
-                          ),
+                          [
+                            activeDraft.isExpense ? 'Expense' : 'Income',
+                            if (activeDraft.isRecurring) 'Recurring',
+                          ].join(' · '),
+                          style: AppTextStyles.bodySmall
+                              .copyWith(color: context.textSecondary),
                         ),
                       ],
                     ),
                   ),
+                  const SizedBox(width: 8),
+                  Text(settings.currencySymbol, style: amountStyle),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 130),
+                    child: IntrinsicWidth(
+                      child: Semantics(
+                        label: 'Amount',
+                        child: TextField(
+                          controller: _amountController,
+                          focusNode: _amountFocusNode,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          textInputAction: TextInputAction.done,
+                          style: amountStyle,
+                          decoration: _plainField('0', amountStyle),
+                          onChanged: (value) {
+                            final amount = double.tryParse(
+                                value.replaceAll(',', '').trim());
+                            if (amount != null) {
+                              aiProvider.updatePendingAmount(amount);
+                            }
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
                 ],
               ),
-              const SizedBox(height: AppDimensions.spacing12),
-              TextField(
-                controller: _titleController,
-                focusNode: _titleFocusNode,
-                textInputAction: TextInputAction.next,
-                style: AppTextStyles.bodyMedium.copyWith(
-                  color: context.textPrimary,
-                  letterSpacing: 0,
-                ),
-                decoration: _draftInputDecoration(context, 'Title'),
-                onChanged: aiProvider.updatePendingTitle,
-              ),
-              const SizedBox(height: AppDimensions.spacing8),
-              TextField(
-                controller: _amountController,
-                focusNode: _amountFocusNode,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                textInputAction: TextInputAction.done,
-                style: AppTextStyles.bodyMedium.copyWith(
-                  color: context.textPrimary,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0,
-                ),
-                decoration: _draftInputDecoration(
-                  context,
-                  'Amount',
-                  prefixText: settings.currencySymbol,
-                ),
-                onChanged: (value) {
-                  final normalized = value.replaceAll(',', '').trim();
-                  final amount = double.tryParse(normalized);
-                  if (amount != null) {
-                    aiProvider.updatePendingAmount(amount);
-                  }
-                },
-              ),
-              const SizedBox(height: AppDimensions.spacing8),
-              OutlinedButton.icon(
-                onPressed: () async {
-                  final picked = await showDatePicker(
-                    context: context,
-                    initialDate: activeDraft.date,
-                    firstDate: DateTime(2000),
-                    lastDate: DateTime.now().add(const Duration(days: 3650)),
-                  );
-                  if (picked != null) {
-                    aiProvider.updatePendingDate(picked);
-                  }
-                },
-                icon: const Icon(Icons.calendar_today_outlined),
-                label: Text(UtilityFunction.formateDate(activeDraft.date)),
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(44),
-                  alignment: Alignment.centerLeft,
-                  shape: RoundedRectangleBorder(
-                    borderRadius:
-                        BorderRadius.circular(AppDimensions.radiusSmall),
-                  ),
-                ),
-              ),
-              const SizedBox(height: AppDimensions.spacing12),
+              const SizedBox(height: 8),
               Wrap(
-                spacing: AppDimensions.spacing8,
-                runSpacing: AppDimensions.spacing8,
+                spacing: 8,
                 children: [
-                  _ReviewPill(
-                    icon: activeDraft.isExpense
-                        ? Icons.remove_circle_outline
-                        : Icons.add_circle_outline,
-                    label: activeDraft.isExpense ? 'Expense' : 'Income',
-                    color: typeColor,
-                  ),
-                  if (activeDraft.isRecurring)
-                    _ReviewPill(
-                      icon: Icons.repeat_rounded,
-                      label: 'Recurring',
-                      color: Theme.of(context).colorScheme.primary,
-                    ),
                   // The account fallback is the default account, which is
-                  // what the user wants nine times out of ten — only a
-                  // guessed category is worth a warning.
-                  if (activeDraft.needsCategoryReview)
-                    _ReviewPill(
-                      icon: Icons.error_outline,
-                      label: 'Check category',
-                      color: AppColors.warning,
+                  // what the user wants nine times out of ten: only a guessed
+                  // category is worth a warning.
+                  PopupMenuButton<int>(
+                    tooltip: 'Change category',
+                    initialValue: category?.id,
+                    onSelected: aiProvider.updatePendingCategory,
+                    itemBuilder: (_) => [
+                      for (final c in matchingCategories)
+                        if (c.id != null)
+                          PopupMenuItem(value: c.id, child: Text(c.name)),
+                    ],
+                    child: _DraftChip(
+                      icon: Icons.sell_outlined,
+                      label: category == null
+                          ? 'Choose category'
+                          : activeDraft.needsCategoryReview
+                              ? '${category.name}?'
+                              : category.name,
+                      warn: category == null || activeDraft.needsCategoryReview,
                     ),
+                  ),
+                  PopupMenuButton<int>(
+                    tooltip: 'Change account',
+                    initialValue: account?.id,
+                    onSelected: aiProvider.updatePendingAccount,
+                    itemBuilder: (_) => [
+                      for (final a in accounts)
+                        if (a.id != null)
+                          PopupMenuItem(value: a.id, child: Text(a.name)),
+                    ],
+                    child: _DraftChip(
+                      icon: Icons.account_balance_wallet_outlined,
+                      label: account?.name ?? 'Choose account',
+                      warn: account == null,
+                    ),
+                  ),
+                  Tooltip(
+                    message: 'Change date',
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(20),
+                      onTap: () async {
+                        final picked = await showDatePicker(
+                          context: context,
+                          initialDate: activeDraft.date,
+                          firstDate: DateTime(2000),
+                          lastDate:
+                              DateTime.now().add(const Duration(days: 3650)),
+                        );
+                        if (picked != null) {
+                          aiProvider.updatePendingDate(picked);
+                        }
+                      },
+                      child: _DraftChip(
+                        icon: Icons.calendar_today_outlined,
+                        label: DateUtils.isSameDay(
+                                activeDraft.date, DateTime.now())
+                            ? 'Today'
+                            : UtilityFunction.formateDate(activeDraft.date),
+                      ),
+                    ),
+                  ),
                 ],
               ),
-              const SizedBox(height: AppDimensions.spacing12),
-              DropdownButtonFormField<int>(
-                value: categoryValue,
-                isExpanded: true,
-                decoration: _draftInputDecoration(
-                  context,
-                  activeDraft.needsCategoryReview
-                      ? 'Category (best guess)'
-                      : 'Category',
-                ),
-                items: matchingCategories
-                    .where((category) => category.id != null)
-                    .map(
-                      (category) => DropdownMenuItem<int>(
-                        value: category.id,
-                        child: Text(category.name),
-                      ),
-                    )
-                    .toList(),
-                onChanged: (value) {
-                  if (value != null) aiProvider.updatePendingCategory(value);
-                },
-              ),
-              const SizedBox(height: AppDimensions.spacing8),
-              DropdownButtonFormField<int>(
-                value: accountValue,
-                isExpanded: true,
-                decoration: _draftInputDecoration(
-                  context,
-                  activeDraft.needsAccountReview
-                      ? 'Account (default)'
-                      : 'Account',
-                ),
-                items: accounts
-                    .where((account) => account.id != null)
-                    .map(
-                      (account) => DropdownMenuItem<int>(
-                        value: account.id,
-                        child: Text(account.name),
-                      ),
-                    )
-                    .toList(),
-                onChanged: (value) {
-                  if (value != null) aiProvider.updatePendingAccount(value);
-                },
-              ),
-              const SizedBox(height: AppDimensions.spacing12),
+              const SizedBox(height: 8),
               Row(
                 children: [
                   Expanded(
-                    child: OutlinedButton(
+                    child: TextButton(
                       onPressed: aiProvider.cancelPendingDraft,
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      style: TextButton.styleFrom(
+                        foregroundColor: context.textSecondary,
                         minimumSize:
                             const Size.fromHeight(AppDimensions.buttonHeight),
-                        shape: RoundedRectangleBorder(
-                          borderRadius:
-                              BorderRadius.circular(AppDimensions.radiusSmall),
-                        ),
+                        shape: const StadiumBorder(),
                       ),
                       child: const FittedBox(
                           fit: BoxFit.scaleDown, child: Text('Discard')),
                     ),
                   ),
-                  const SizedBox(width: AppDimensions.spacing8),
+                  const SizedBox(width: 8),
                   Expanded(
                     flex: 2,
-                    child: FilledButton.icon(
+                    child: FilledButton(
                       onPressed: () async {
                         HapticFeedback.mediumImpact();
-                        final transactionProvider =
-                            Provider.of<TransactionProvider>(
-                          context,
-                          listen: false,
-                        );
                         await aiProvider.confirmPendingDraft(
-                          transactionProvider,
+                          Provider.of<TransactionProvider>(context,
+                              listen: false),
                           currencySymbol: settings.currencySymbol,
                           currencyCode: settings.currencyCode,
                         );
@@ -1374,13 +1175,9 @@ class _TransactionDraftCardState extends State<_TransactionDraftCard> {
                       style: FilledButton.styleFrom(
                         minimumSize:
                             const Size.fromHeight(AppDimensions.buttonHeight),
-                        shape: RoundedRectangleBorder(
-                          borderRadius:
-                              BorderRadius.circular(AppDimensions.radiusSmall),
-                        ),
+                        shape: const StadiumBorder(),
                       ),
-                      icon: const Icon(Icons.check_rounded, size: 18),
-                      label: const Text('Save'),
+                      child: const Text('Save'),
                     ),
                   ),
                 ],
@@ -1393,79 +1190,61 @@ class _TransactionDraftCardState extends State<_TransactionDraftCard> {
   }
 }
 
-InputDecoration _draftInputDecoration(
-  BuildContext context,
-  String label, {
-  String? prefixText,
-}) {
-  return InputDecoration(
-    labelText: label,
-    prefixText: prefixText,
-    isDense: true,
-    filled: true,
-    fillColor: context.appSurface,
-    contentPadding: const EdgeInsets.symmetric(
-      horizontal: AppDimensions.spacing12,
-      vertical: AppDimensions.spacing12,
-    ),
-    border: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
-      borderSide: BorderSide(color: context.appBorder),
-    ),
-    enabledBorder: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
-      borderSide: BorderSide(color: context.appBorder),
-    ),
-    focusedBorder: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
-      borderSide: BorderSide(
-        color: Theme.of(context).colorScheme.primary,
-      ),
-    ),
-  );
-}
+/// Text that can be edited where it stands, without a box around it.
+InputDecoration _plainField(String hint, TextStyle style) => InputDecoration(
+      hintText: hint,
+      hintStyle: style.copyWith(color: style.color?.withValues(alpha: 0.5)),
+      border: InputBorder.none,
+      enabledBorder: InputBorder.none,
+      focusedBorder: InputBorder.none,
+      filled: false,
+      isDense: true,
+      contentPadding: const EdgeInsets.symmetric(vertical: 6),
+    );
 
-class _ReviewPill extends StatelessWidget {
+class _DraftChip extends StatelessWidget {
   final IconData icon;
   final String label;
-  final Color color;
+  final bool warn;
 
-  const _ReviewPill({
+  const _DraftChip({
     required this.icon,
     required this.label,
-    required this.color,
+    this.warn = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppDimensions.spacing8,
-        vertical: AppDimensions.spacing4,
-      ),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
-        border: Border.all(color: color.withValues(alpha: 0.22)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            icon,
-            size: 14,
-            color: color,
+    final color = warn ? AppColors.warning : context.textSecondary;
+    return ConstrainedBox(
+      // A full-size touch area around a smaller pill.
+      constraints: const BoxConstraints(minHeight: 48),
+      child: Center(
+        widthFactor: 1,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            border:
+                Border.all(color: warn ? AppColors.warning : context.appBorder),
           ),
-          const SizedBox(width: AppDimensions.spacing4),
-          Text(
-            label,
-            style: AppTextStyles.bodySmall.copyWith(
-              color: color,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0,
-            ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 16, color: color),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  label,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTextStyles.bodySmall
+                      .copyWith(fontSize: 13, color: context.textPrimary),
+                ),
+              ),
+              Icon(Icons.arrow_drop_down_rounded, size: 20, color: color),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
