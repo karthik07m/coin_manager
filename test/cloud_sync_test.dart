@@ -6,6 +6,8 @@ import 'package:coin_manager/db/monthly_budget_db_helper.dart';
 import 'package:coin_manager/db/transaction_db_helper.dart';
 import 'package:coin_manager/models/transaction.dart' as model;
 import 'package:coin_manager/services/cloud_sync_service.dart';
+import 'package:coin_manager/screens/cloud_sync_screen.dart';
+import 'package:flutter/material.dart' show MaterialApp, Size;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -27,6 +29,7 @@ class _FakeCloud {
   final rows = <String, Map<String, dynamic>>{}; // 'tbl|k' -> row
   int _clock = 0;
   int posts = 0;
+  bool failDelete = false;
 
   String _ts() =>
       DateTime.utc(2026).add(Duration(seconds: ++_clock)).toIso8601String();
@@ -49,7 +52,17 @@ class _FakeCloud {
           .toList()
         ..sort((a, b) => (a['synced_at'] as String).compareTo(b['synced_at'] as String));
       final limit = int.parse(q['limit'] ?? '1000');
+      if (q['tbl'] != null) {
+        final n = list.where((r) =>
+            r['deleted'] == false && q['tbl']!.contains('${r['tbl']}')).length;
+        return http.Response('[]', 200, headers: {'content-range': '*/$n'});
+      }
       return http.Response(jsonEncode(list.take(limit).toList()), 200);
+    }
+    if (req.url.path.endsWith('/rpc/delete_my_account')) {
+      if (failDelete) return http.Response('{"message":"no"}', 500);
+      rows.clear();
+      return http.Response('', 204);
     }
     posts++;
     for (final r in (jsonDecode(req.body) as List).cast<Map<String, dynamic>>()) {
@@ -189,5 +202,99 @@ void main() {
     expect(await tx('local-only'), isNull);
     expect((await tx('from-web'))!['title'], 'Web');
     expect(await tx('coffee'), isNull, reason: 'its tombstone applies too');
+  });
+
+  test('keeping this device replaces the account and other devices', () async {
+    // As if just signed in here: this device's rows, someone else's cloud.
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('sync_cursor');
+    await sync.load();
+    expect(sync.neverSynced, isTrue);
+    cloud.put('transactions', 'web-only', {'id': 'web-only', 'amount': 1.0});
+    final mine = [
+      for (final r in await (await txDb.database).query('transactions'))
+        r['id'] as String
+    ];
+    expect(mine, isNotEmpty);
+    expect(await sync.localEntries(), mine.length);
+    expect(await sync.cloudEntries(), greaterThan(0));
+
+    await sync.sync(first: true, keepLocal: true);
+    expect(sync.lastError, isNull);
+    expect(await tx('web-only'), isNull);
+    expect(cloud.get('transactions', 'web-only')!['deleted'], isTrue);
+    for (final id in mine) {
+      expect(await tx(id), isNotNull);
+      expect(cloud.get('transactions', id)!['deleted'], isFalse);
+    }
+    expect(await sync.cloudEntries(), mine.length);
+  });
+
+  testWidgets('both sides have data: asks, and cancel changes nothing',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    Future<void> settle() async {
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(
+            () => Future.delayed(const Duration(milliseconds: 30)));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    final before = await tester.runAsync(() async {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('sync_cursor');
+      await sync.load();
+      return sync.localEntries();
+    });
+    final posts = cloud.posts;
+    await tester.pumpWidget(const MaterialApp(home: CloudSyncScreen()));
+    await tester.tap(find.text('Sync now'));
+    await settle();
+    expect(find.text('Which data do you want to keep?'), findsOneWidget);
+    expect(find.text("Keep this phone's data"), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await settle();
+    expect(sync.signedIn, isFalse);
+    expect(cloud.posts, posts);
+    expect(await tester.runAsync(sync.localEntries), before);
+    // Signed out: the steps fit a small phone.
+    expect(find.textContaining('coinlybudget.com/app'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('deleting the account clears the cloud and keeps this device', () async {
+    SharedPreferences.setMockInitialValues({
+      'sync_access_token': _jwt(),
+      'sync_refresh_token': 'r',
+      'sync_expires_at': 1 << 40,
+      'sync_user_id': 'user-1',
+    });
+    await sync.load();
+    final mine = await sync.localEntries();
+    expect(mine, greaterThan(0));
+
+    cloud.failDelete = true;
+    await expectLater(sync.deleteAccount(), throwsA(isA<CloudSyncException>()));
+    expect(sync.signedIn, isTrue, reason: 'a failed delete must not look done');
+
+    cloud.failDelete = false;
+    await sync.deleteAccount();
+    expect(cloud.rows, isEmpty);
+    expect(sync.signedIn, isFalse);
+    expect(await sync.localEntries(), mine);
+  });
+
+  test('web sign-in sends the raw nonce behind the token', () async {
+    Map<String, dynamic>? sent;
+    sync.httpClient = MockClient((req) async {
+      sent = jsonDecode(req.body) as Map<String, dynamic>;
+      return http.Response(
+          jsonEncode({'access_token': _jwt(), 'refresh_token': 'r'}), 200);
+    });
+    await sync.signIn(idToken: 'token', nonce: 'raw');
+    expect(sent, {'provider': 'google', 'id_token': 'token', 'nonce': 'raw'});
   });
 }

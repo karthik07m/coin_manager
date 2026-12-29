@@ -6,7 +6,6 @@
     "background_color": "#101316",
     "theme_color": "#101316",
     "description": "Track income, expenses, budgets, and recurring payments.",
-    "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
         {

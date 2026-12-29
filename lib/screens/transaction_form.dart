@@ -33,6 +33,8 @@ import '../db/receipt_db_helper.dart';
 import '../widgets/category_editor_sheet.dart';
 import 'receipt_scan_screen.dart';
 import 'receipt_viewer_screen.dart';
+import '../utilities/responsive.dart';
+import '../widgets/calculator_field.dart';
 
 /// Cashew-style loan marker: a transaction can be flagged as money lent
 /// (someone owes me) or borrowed (I owe someone), which also creates an
@@ -636,6 +638,10 @@ class TransactionFormState extends State<TransactionForm> {
           _formatAmountForDisplay(double.parse(value.toStringAsFixed(2)));
     });
   }
+
+  /// What the big button does: "=" while a sum is pending, else save.
+  void _evaluateOrSave(BuildContext context) =>
+      _hasOperator ? _onEvaluate() : _saveData(context);
 
   // ==================== Pickers ====================
 
@@ -1700,7 +1706,7 @@ class TransactionFormState extends State<TransactionForm> {
                 ),
             ],
           ),
-          body: SafeArea(
+          body: context.constrainedContent(SafeArea(
             child: GestureDetector(
               behavior: HitTestBehavior.translucent,
               onTap: () => FocusScope.of(context).unfocus(),
@@ -1827,7 +1833,7 @@ class TransactionFormState extends State<TransactionForm> {
                         borderRadius: const BorderRadius.vertical(
                             top: Radius.circular(24)),
                       ),
-                      child: Column(
+                      child: KeypadKeyboard(onKey: _onKeyTap, onBackspace: _onBackspace, onEnter: () => _isSaving ? null : _evaluateOrSave(context), child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           _buildKeyRow(const ['7', '8', '9', '÷']),
@@ -1841,13 +1847,7 @@ class TransactionFormState extends State<TransactionForm> {
                             child: ElevatedButton(
                               onPressed: _isSaving
                                   ? null
-                                  : () {
-                                      if (_hasOperator) {
-                                        _onEvaluate();
-                                      } else {
-                                        _saveData(context);
-                                      }
-                                    },
+                                  : () => _evaluateOrSave(context),
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: colorScheme.primary,
                                 foregroundColor: colorScheme.onPrimary,
@@ -1884,13 +1884,13 @@ class TransactionFormState extends State<TransactionForm> {
                             ),
                           ),
                         ],
-                      ),
+                      )),
                     ),
                   ],
                 ],
               ),
             ),
-          ),
+          )),
         ));
   }
 

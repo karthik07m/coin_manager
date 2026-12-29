@@ -15,6 +15,7 @@ import '../providers/transaction_provider.dart';
 import '../providers/account_provider.dart';
 import '../models/transaction.dart';
 import '../utilities/constants.dart';
+import '../utilities/responsive.dart';
 import '../utilities/theme_helper.dart';
 import '../utilities/budget_period.dart';
 import '../services/app_update_service.dart';
@@ -210,7 +211,16 @@ class BottomNavBarState extends State<MenuScrn>
   Widget build(BuildContext context) {
     return Scaffold(
       extendBody: true,
-      body: NotificationListener<UserScrollNotification>(
+      body: Row(children: [
+        if (context.isExpanded)
+          SafeArea(
+            right: false,
+            child: CustomNavBar.rail(
+              selectedIndex: _selectedIndex,
+              onItemSelected: _onItemTapped,
+            ),
+          ),
+        Expanded(child: NotificationListener<UserScrollNotification>(
           onNotification: _onScroll,
           child: Stack(
         children: [
@@ -272,7 +282,8 @@ class BottomNavBarState extends State<MenuScrn>
             ),
           ),
         ],
-      )),
+      ))),
+      ]),
       // AI (4) has its own input.
       floatingActionButton: _selectedIndex == 4 || !_showAdd
           ? null
@@ -290,10 +301,12 @@ class BottomNavBarState extends State<MenuScrn>
               child: const Icon(Icons.add_rounded, size: 28),
             ),
       floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
-      bottomNavigationBar: CustomNavBar(
-        selectedIndex: _selectedIndex,
-        onItemSelected: _onItemTapped,
-      ),
+      bottomNavigationBar: context.isExpanded
+          ? null
+          : CustomNavBar(
+              selectedIndex: _selectedIndex,
+              onItemSelected: _onItemTapped,
+            ),
     );
   }
 

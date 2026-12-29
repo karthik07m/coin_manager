@@ -21,6 +21,7 @@ import '../utilities/budget_rules.dart';
 import '../utilities/budget_period.dart';
 import '../utilities/functions.dart';
 import '../services/notification_service.dart';
+import '../utilities/responsive.dart';
 
 class OnboardingScreen extends StatefulWidget {
   static const routeName = '/onboarding';
@@ -380,7 +381,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
           ),
         ),
         child: SafeArea(
-          child: Column(
+          child: context.constrainedContent(Column(
             children: [
               // Progress Indicator + Skip
               Padding(
@@ -559,7 +560,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                 ),
               ),
             ],
-          ),
+          )),
         ),
       ),
     );

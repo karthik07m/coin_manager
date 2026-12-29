@@ -15,6 +15,7 @@ import '../providers/settings_provider.dart';
 import '../utilities/budget_period.dart';
 import '../utilities/budget_rules.dart';
 import 'package:intl/intl.dart';
+import '../utilities/responsive.dart';
 
 class ManageBudgetArgs {
   final DateTime? initialMonth;
@@ -1119,7 +1120,7 @@ class _ManageBudgetScreenState extends State<ManageBudgetScreen> {
             ),
           ],
         ),
-        body: SafeArea(
+        body: context.constrainedContent(SafeArea(
           child: Consumer3<CategoryProvider, MonthlyBudgetProvider,
               TransactionProvider>(
             builder: (context, categoryProvider, budgetProvider,
@@ -1683,7 +1684,7 @@ class _ManageBudgetScreenState extends State<ManageBudgetScreen> {
               );
             },
           ),
-        ),
+        )),
         // Fixed bottom save button - stays at bottom even when keyboard opens
         bottomNavigationBar: SafeArea(
           child: Padding(

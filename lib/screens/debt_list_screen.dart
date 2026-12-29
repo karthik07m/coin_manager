@@ -10,6 +10,7 @@ import '../utilities/functions.dart';
 import '../utilities/theme_helper.dart';
 import 'debt_form_screen.dart';
 import 'debt_detail_screen.dart';
+import '../utilities/responsive.dart';
 
 class DebtListScreen extends StatefulWidget {
   static const String routeName = '/debts';
@@ -99,7 +100,7 @@ class _DebtListScreenState extends State<DebtListScreen>
           ),
         ),
       ),
-      body: Consumer2<DebtProvider, SettingsProvider>(
+      body: context.constrainedContent(Consumer2<DebtProvider, SettingsProvider>(
         builder: (context, debtProvider, settingsProvider, child) {
           final currencySymbol = settingsProvider.currencySymbol;
           return TabBarView(
@@ -111,7 +112,7 @@ class _DebtListScreenState extends State<DebtListScreen>
             ],
           );
         },
-      ),
+      )),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () async {
           await Navigator.push(

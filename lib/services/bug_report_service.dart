@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:device_info_plus/device_info_plus.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -18,7 +19,10 @@ class BugReportService {
     String osVersion = '';
     String deviceModel = '';
 
-    if (Platform.isAndroid) {
+    if (kIsWeb) {
+      osVersion = 'Web';
+      deviceModel = (await deviceInfo.webBrowserInfo).userAgent ?? '';
+    } else if (Platform.isAndroid) {
       final AndroidDeviceInfo androidInfo = await deviceInfo.androidInfo;
       osVersion = 'Android ${androidInfo.version.release} (API ${androidInfo.version.sdkInt})';
       deviceModel = '${androidInfo.manufacturer} ${androidInfo.model}';

@@ -18,6 +18,7 @@ import '../utilities/theme_helper.dart';
 import '../widgets/calculator_field.dart';
 import '../db/transaction_db_helper.dart';
 import 'debt_form_screen.dart';
+import '../utilities/responsive.dart';
 
 class DebtDetailScreen extends StatefulWidget {
   static const String routeName = '/debt-detail';
@@ -1573,7 +1574,7 @@ class _DebtDetailScreenState extends State<DebtDetailScreen> {
           ),
         ],
       ),
-      body: Consumer2<DebtProvider, SettingsProvider>(
+      body: context.constrainedContent(Consumer2<DebtProvider, SettingsProvider>(
         builder: (context, debtProvider, settingsProvider, child) {
           final debt = debtProvider.getDebtById(widget.debtId);
           final currencySymbol = settingsProvider.currencySymbol;
@@ -2018,7 +2019,7 @@ class _DebtDetailScreenState extends State<DebtDetailScreen> {
             ),
           );
         },
-      ),
+      )),
       bottomNavigationBar: Consumer<DebtProvider>(
         builder: (context, debtProvider, child) {
           final debt = debtProvider.getDebtById(widget.debtId);

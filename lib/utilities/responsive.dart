@@ -74,7 +74,8 @@ extension Responsive on BuildContext {
   Widget constrainedContent(Widget child) {
     final max = maxContentWidth;
     if (max == double.infinity) return child;
-    return Center(
+    return Align(
+      alignment: Alignment.topCenter, // short pages start at the top
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: max),
         child: child,

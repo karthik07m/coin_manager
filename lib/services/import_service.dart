@@ -1,4 +1,5 @@
-import 'dart:io';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:csv/csv.dart';
 import 'package:excel/excel.dart';
@@ -34,19 +35,9 @@ class ImportService {
   factory ImportService() => _instance;
   ImportService._internal();
 
-  Future<ImportResult> importTransactionsCsv(String filePath) async {
-    final rawFile = File(filePath);
-    if (!await rawFile.exists()) {
-      return const ImportResult(
-        imported: 0,
-        skippedDuplicates: 0,
-        failed: 0,
-        errors: ['File not found'],
-      );
-    }
-
+  Future<ImportResult> importTransactionsCsv(Uint8List bytes) async {
     // Normalize Excel CRLF so the CSV parser sees consistent line endings.
-    final raw = (await rawFile.readAsString()).replaceAll('\r\n', '\n');
+    final raw = utf8.decode(bytes).replaceAll('\r\n', '\n');
     final rows = const CsvToListConverter(
       shouldParseNumbers: false,
       eol: '\n',
@@ -64,18 +55,7 @@ class ImportService {
     return _importRows(rows.map((row) => row.map((cell) => cell.toString()).toList()).toList());
   }
 
-  Future<ImportResult> importTransactionsExcel(String filePath) async {
-    final rawFile = File(filePath);
-    if (!await rawFile.exists()) {
-      return const ImportResult(
-        imported: 0,
-        skippedDuplicates: 0,
-        failed: 0,
-        errors: ['File not found'],
-      );
-    }
-
-    final bytes = await rawFile.readAsBytes();
+  Future<ImportResult> importTransactionsExcel(Uint8List bytes) async {
     final excel = Excel.decodeBytes(bytes);
 
     final sheetName = excel.tables.keys.contains('Transactions')

@@ -11,6 +11,7 @@ import '../utilities/functions.dart';
 import '../utilities/theme_helper.dart';
 import '../widgets/calculator_field.dart';
 import 'goal_form_screen.dart';
+import '../utilities/responsive.dart';
 
 class GoalDetailScreen extends StatefulWidget {
   static const String routeName = '/goal-detail';
@@ -346,7 +347,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
           ),
         ],
       ),
-      body: Consumer2<GoalProvider, SettingsProvider>(
+      body: context.constrainedContent(Consumer2<GoalProvider, SettingsProvider>(
         builder: (context, goalProvider, settingsProvider, child) {
           final goal = goalProvider.getGoalById(widget.goalId);
           final currencySymbol = settingsProvider.currencySymbol;
@@ -656,7 +657,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
             ),
           );
         },
-      ),
+      )),
       bottomNavigationBar: Consumer<GoalProvider>(
         builder: (context, goalProvider, child) {
           final goal = goalProvider.getGoalById(widget.goalId);

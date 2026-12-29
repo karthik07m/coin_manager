@@ -13,6 +13,7 @@ import '../utilities/theme_helper.dart';
 import '../widgets/empty_transaction_state.dart';
 import '../widgets/shimmer_loading.dart';
 import 'all_transactions_screen.dart';
+import '../utilities/responsive.dart';
 
 class TransactionList extends StatefulWidget {
   const TransactionList({super.key});
@@ -310,7 +311,7 @@ class _TransactionListState extends State<TransactionList> {
 
   @override
   Widget build(BuildContext context) {
-    return Consumer2<TransactionProvider, CategoryProvider>(
+    return context.constrainedContent(Consumer2<TransactionProvider, CategoryProvider>(
         builder: (context, transactionProvider, categoryProvider, child) {
       // Show shimmer skeleton while first load is in progress.
       // This replaces the jarring empty → content flash.
@@ -499,7 +500,7 @@ class _TransactionListState extends State<TransactionList> {
           ],
         ),
       );
-    });
+    }));
   }
 
   void _enterSelection(String id) {

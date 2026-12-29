@@ -9,6 +9,7 @@ import '../utilities/constants.dart';
 import '../utilities/functions.dart';
 import '../utilities/theme_helper.dart';
 import 'transaction_form.dart';
+import '../utilities/responsive.dart';
 
 class UpcomingPaymentsScreen extends StatefulWidget {
   static const routeName = '/upcoming-payments';
@@ -38,7 +39,7 @@ class _UpcomingPaymentsScreenState extends State<UpcomingPaymentsScreen> {
         backgroundColor: context.appSurface,
         elevation: 0,
       ),
-      body: Consumer3<TransactionProvider, CategoryProvider, SettingsProvider>(
+      body: context.constrainedContent(Consumer3<TransactionProvider, CategoryProvider, SettingsProvider>(
         builder: (context, transactionProvider, categoryProvider,
             settingsProvider, child) {
           final upcomingList = transactionProvider.allUpcomingTransactions;
@@ -205,7 +206,7 @@ class _UpcomingPaymentsScreenState extends State<UpcomingPaymentsScreen> {
             ],
           );
         },
-      ),
+      )),
     );
   }
 

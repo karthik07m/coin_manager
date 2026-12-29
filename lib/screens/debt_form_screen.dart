@@ -14,6 +14,7 @@ import '../utilities/constants.dart';
 import '../utilities/functions.dart';
 import '../utilities/theme_helper.dart';
 import '../widgets/calculator_field.dart';
+import '../utilities/responsive.dart';
 
 class DebtFormScreen extends StatefulWidget {
   static const String routeName = '/debt-form';
@@ -706,7 +707,7 @@ class _DebtFormScreenState extends State<DebtFormScreen> {
             ),
         ],
       ),
-      body: GestureDetector(
+      body: context.constrainedContent(GestureDetector(
         onTap: () => FocusScope.of(context).unfocus(),
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(AppDimensions.spacing16),
@@ -1046,7 +1047,7 @@ class _DebtFormScreenState extends State<DebtFormScreen> {
             ),
           ),
         ),
-      ),
+      )),
     );
   }
 

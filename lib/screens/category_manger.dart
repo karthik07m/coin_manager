@@ -6,6 +6,7 @@ import '../models/category.dart';
 import '../utilities/constants.dart';
 import '../utilities/theme_helper.dart';
 import '../widgets/category_editor_sheet.dart';
+import '../utilities/responsive.dart';
 
 class CategoryManagementScreen extends StatefulWidget {
   static const routeName = '/crud-category';
@@ -134,7 +135,7 @@ class _CategoryManagementScreenState extends State<CategoryManagementScreen> {
           ),
         ],
       ),
-      body: SafeArea(
+      body: context.constrainedContent(SafeArea(
         child: Column(
           children: [
             // Segmented Expense / Income toggle (same pattern as Charts)
@@ -187,7 +188,7 @@ class _CategoryManagementScreenState extends State<CategoryManagementScreen> {
             ),
           ],
         ),
-      ),
+      )),
     );
   }
 

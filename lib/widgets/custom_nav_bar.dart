@@ -25,6 +25,26 @@ class CustomNavBar extends StatelessWidget {
     (Icons.auto_awesome_outlined, Icons.auto_awesome, 'AI'),
   ];
 
+  /// The same tabs as a side rail, for tablets and desktop browsers.
+  static Widget rail({
+    required int selectedIndex,
+    required ValueChanged<int> onItemSelected,
+  }) =>
+      NavigationRail(
+        selectedIndex: selectedIndex,
+        onDestinationSelected: onItemSelected,
+        labelType: NavigationRailLabelType.all,
+        groupAlignment: -0.9,
+        destinations: [
+          for (final (outlined, filled, label) in _destinations)
+            NavigationRailDestination(
+              icon: Icon(outlined),
+              selectedIcon: Icon(filled),
+              label: Text(label),
+            ),
+        ],
+      );
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;

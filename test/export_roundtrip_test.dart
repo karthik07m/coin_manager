@@ -77,7 +77,8 @@ void main() {
         .createTransactionsExcelExport(currencySymbol: '₹', currencyCode: 'INR');
     expect(export.rowCount, 4);
 
-    final result = await ImportService().importTransactionsExcel(export.path);
+    final result = await ImportService().importTransactionsExcel(
+        File(export.path).readAsBytesSync());
     expect(result.errors, isEmpty, reason: 'every required column still found');
     expect(result.failed, 0);
     expect(result.imported, 0, reason: 'own export must not duplicate rows');
@@ -92,7 +93,8 @@ void main() {
     final saved = await db.query('transactions');
     await db.delete('transactions');
 
-    final result = await ImportService().importTransactionsExcel(export.path);
+    final result = await ImportService().importTransactionsExcel(
+        File(export.path).readAsBytesSync());
     expect(result.errors, isEmpty);
     expect(result.imported, 4);
 
@@ -125,7 +127,8 @@ void main() {
     final saved = await db.query('transactions');
     await db.delete('transactions');
 
-    final result = await ImportService().importTransactionsExcel(export.path);
+    final result = await ImportService().importTransactionsExcel(
+        File(export.path).readAsBytesSync());
     expect(result.failed, 1);
     expect(result.errors.single, contains('not supported'));
     expect(result.imported, 3, reason: 'the ordinary rows still import');
@@ -142,7 +145,8 @@ void main() {
     final export =
         await ExportService().createTransactionsCsvExport(currencyCode: 'INR');
 
-    final result = await ImportService().importTransactionsCsv(export.path);
+    final result = await ImportService().importTransactionsCsv(
+        File(export.path).readAsBytesSync());
     expect(result.errors, isEmpty);
     expect(result.failed, 0);
     expect(result.imported, 0);

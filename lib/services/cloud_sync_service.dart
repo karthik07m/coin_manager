@@ -3,13 +3,11 @@ import 'dart:collection';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart' show SystemNavigator;
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../db/category_db_helper.dart';
 import '../db/debt_db_helper.dart';
@@ -53,10 +51,13 @@ class CloudSyncService extends ChangeNotifier {
   static final CloudSyncService instance = CloudSyncService._();
 
   /// OAuth "Web application" client id from Google Cloud. Android needs it
-  /// to get an ID token Supabase accepts:
-  ///   flutter build apk --dart-define=GOOGLE_WEB_CLIENT_ID=...apps.googleusercontent.com
-  static const googleWebClientId =
-      String.fromEnvironment('GOOGLE_WEB_CLIENT_ID');
+  /// to get an ID token Supabase accepts. Not a secret; the client secret
+  /// lives only in Supabase.
+  static const googleWebClientId = String.fromEnvironment(
+    'GOOGLE_WEB_CLIENT_ID',
+    defaultValue:
+        '861917279081-3b8kj86plb109r853g8j1r7li8iub99o.apps.googleusercontent.com',
+  );
 
   static final String _base = () {
     final u = Uri.parse(SettingsProvider.defaultAiFunctionUrl);
@@ -137,62 +138,43 @@ class CloudSyncService extends ChangeNotifier {
 
   // ---------------------------------------------------------------- auth
 
-  /// Web: finishes a Google sign-in that redirected back here with the
-  /// session in the URL fragment. Call before runApp, so the router never
-  /// sees the tokens as a route.
-  static Future<void> completeWebRedirect() async {
-    if (!kIsWeb) return;
-    final params = Uri.splitQueryString(Uri.base.fragment);
-    if (params['access_token'] == null || params['refresh_token'] == null) {
-      return;
-    }
-    SystemNavigator.routeInformationUpdated(
-        uri: Uri(path: Uri.base.path), replace: true);
-    // The user just chose to sign in here, which says what the screen warned.
-    instance._firstSyncAllowed = true;
-    final expiresIn = int.tryParse(params['expires_in'] ?? '') ?? 3600;
-    await instance._saveSession({
-      'access_token': params['access_token'],
-      'refresh_token': params['refresh_token'],
-      'expires_at': DateTime.now().millisecondsSinceEpoch ~/ 1000 + expiresIn,
-    });
-  }
-
-  Future<void> signIn() async {
-    if (kIsWeb) {
-      await launchUrl(
-        Uri.parse('$_base/auth/v1/authorize').replace(queryParameters: {
-          'provider': 'google',
-          'redirect_to': '${Uri.base.origin}${Uri.base.path}',
-        }),
-        webOnlyWindowName: '_self',
-      );
-      return; // the page reloads into completeWebRedirect
-    }
-    if (googleWebClientId.isEmpty) {
-      throw CloudSyncException(
-          'Cloud sync is not set up in this build (missing GOOGLE_WEB_CLIENT_ID).');
-    }
-    final google = GoogleSignIn(
+  // Phones only. A new client each time, as Drive backup may have replaced
+  // the plugin's setup since (see GoogleDriveBackupService.resetClient).
+  GoogleSignIn get _google => GoogleSignIn(
         scopes: const ['email'],
         clientId: GoogleDriveBackupService.appClientId,
-        serverClientId: googleWebClientId);
-    final account = await google.signIn();
-    if (account == null) throw CloudSyncException('Sign-in cancelled.');
-    final idToken = (await account.authentication).idToken;
-    if (idToken == null) {
-      throw CloudSyncException('Google returned no ID token.');
+        serverClientId: googleWebClientId,
+      );
+
+  /// Signs in to Supabase with [idToken] and the raw [nonce] behind it, both
+  /// from Google's button on the web, or with an account picked now (phones).
+  Future<void> signIn({String? idToken, String? nonce}) async {
+    try {
+      if (idToken == null) {
+        final account = await _google.signIn();
+        if (account == null) throw CloudSyncException('Sign-in cancelled.');
+        idToken = (await account.authentication).idToken;
+      }
+      if (idToken == null) {
+        throw CloudSyncException('Google returned no ID token.');
+      }
+      final res = await _http.post(
+        Uri.parse('$_base/auth/v1/token?grant_type=id_token'),
+        headers: _anonHeaders,
+        body: jsonEncode({
+          'provider': 'google',
+          'id_token': idToken,
+          if (nonce != null) 'nonce': nonce,
+        }),
+      );
+      if (res.statusCode != 200) {
+        throw CloudSyncException(
+            'Sign-in failed (${res.statusCode}): ${res.body}');
+      }
+      await _saveSession(jsonDecode(res.body) as Map<String, dynamic>);
+    } finally {
+      if (!kIsWeb) GoogleDriveBackupService().resetClient();
     }
-    final res = await _http.post(
-      Uri.parse('$_base/auth/v1/token?grant_type=id_token'),
-      headers: _anonHeaders,
-      body: jsonEncode({'provider': 'google', 'id_token': idToken}),
-    );
-    if (res.statusCode != 200) {
-      throw CloudSyncException(
-          'Sign-in failed (${res.statusCode}): ${res.body}');
-    }
-    await _saveSession(jsonDecode(res.body) as Map<String, dynamic>);
   }
 
   /// Stops syncing on this device. Local data stays.
@@ -216,8 +198,22 @@ class CloudSyncService extends ChangeNotifier {
     lastError = null;
     neverSynced = true;
     _firstSyncAllowed = false;
-    if (!kIsWeb) await GoogleSignIn().signOut().catchError((_) => null);
+    if (!kIsWeb) {
+      await _google.signOut().catchError((_) => null);
+      GoogleDriveBackupService().resetClient();
+    }
     notifyListeners();
+  }
+
+  /// Deletes the account and its cloud copy for good, then signs out. The
+  /// data on this device stays.
+  Future<void> deleteAccount() async {
+    final res = await _http.post(
+        Uri.parse('$_base/rest/v1/rpc/delete_my_account'),
+        headers: await _headers(),
+        body: '{}');
+    _check(res);
+    await signOut();
   }
 
   Map<String, String> get _anonHeaders => {
@@ -282,26 +278,42 @@ class CloudSyncService extends ChangeNotifier {
     return (jsonDecode(res.body) as List).isNotEmpty;
   }
 
-  /// Whether this device has any transactions of its own.
-  Future<bool> localHasData() async {
-    final db = await TransactionDBHelper().database;
-    return Sqflite.firstIntValue(
-            await db.rawQuery('SELECT COUNT(*) FROM transactions'))! >
-        0;
+  /// What the user entered themselves. Accounts and categories don't count:
+  /// every install starts with some.
+  static const _entryTables = ['transactions', 'debts', 'goals'];
+
+  Future<int> localEntries() async {
+    var n = 0;
+    for (final t in _tables.where((t) => _entryTables.contains(t.name))) {
+      n += Sqflite.firstIntValue(await (await t.open())
+          .rawQuery('SELECT COUNT(*) FROM ${t.name}'))!;
+    }
+    return n;
+  }
+
+  Future<int> cloudEntries() async {
+    final res = await _http.get(
+        Uri.parse('$_base/rest/v1/sync_rows?select=k&deleted=is.false'
+            '&tbl=in.(${_entryTables.join(',')})&limit=1'),
+        headers: {...await _headers(), 'Prefer': 'count=exact'});
+    _check(res);
+    // "0-0/812", or "*/0" when there are none.
+    return int.parse(res.headers['content-range']!.split('/').last);
   }
 
   /// One pull + push. Concurrent calls share the run in flight. Pass
-  /// [first] once the user agreed to a first sync replacing local data.
-  Future<void> sync({bool first = false}) {
+  /// [first] once the user agreed to a first sync: it replaces this device's
+  /// data with the account's, or with [keepLocal] the other way round.
+  Future<void> sync({bool first = false, bool keepLocal = false}) {
     if (first) _firstSyncAllowed = true;
     if (!signedIn || (neverSynced && !_firstSyncAllowed)) return Future.value();
-    return _running ??= _sync().whenComplete(() {
+    return _running ??= _sync(keepLocal).whenComplete(() {
       _running = null;
       notifyListeners();
     });
   }
 
-  Future<void> _sync() async {
+  Future<void> _sync(bool keepLocal) async {
     notifyListeners();
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -309,7 +321,7 @@ class CloudSyncService extends ChangeNotifier {
         // First sync of this device onto an account another device filled:
         // adopt the cloud copy. Merging would clash the small autoincrement
         // ids older installs gave accounts and categories.
-        await _clearLocal();
+        await (keepLocal ? _adoptLocal(prefs) : _clearLocal());
       }
       final changed = await _pull(prefs);
       await _push();
@@ -324,21 +336,48 @@ class CloudSyncService extends ChangeNotifier {
     }
   }
 
+  /// Up to 1000 rows changed after [cursor], oldest first.
+  Future<List<Map<String, dynamic>>> _fetch(String? cursor) async {
+    final res = await _http.get(
+      Uri.parse('$_base/rest/v1/sync_rows').replace(queryParameters: {
+        'select': 'tbl,k,data,deleted,synced_at',
+        'order': 'synced_at.asc',
+        'limit': '1000',
+        if (cursor != null) 'synced_at': 'gt.$cursor',
+      }),
+      headers: await _headers(),
+    );
+    _check(res);
+    return (jsonDecode(res.body) as List).cast<Map<String, dynamic>>();
+  }
+
+  /// Makes this device's data the account's data. Every cloud row is noted
+  /// as last synced without being applied, so the push that follows uploads
+  /// this device's rows and deletes the others. Nothing is saved until the
+  /// whole account was read: a half-read one must not look like a sync.
+  Future<void> _adoptLocal(SharedPreferences prefs) async {
+    final batch = (await _stateDb()).batch()..delete('base');
+    String? cursor;
+    while (true) {
+      final rows = await _fetch(cursor);
+      for (final r in rows) {
+        if (r['deleted'] == true || r['data'] == null) continue;
+        batch.insert('base',
+            {'tbl': r['tbl'], 'k': r['k'], 'data': jsonEncode(r['data'])},
+            conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+      if (rows.isNotEmpty) cursor = rows.last['synced_at'] as String;
+      if (rows.length < 1000) break;
+    }
+    await batch.commit(noResult: true);
+    await prefs.setString(_kCursor, cursor!); // only runs when it has data
+  }
+
   Future<bool> _pull(SharedPreferences prefs) async {
     var changed = false;
     while (true) {
       final cursor = prefs.getString(_kCursor);
-      final res = await _http.get(
-        Uri.parse('$_base/rest/v1/sync_rows').replace(queryParameters: {
-          'select': 'tbl,k,data,deleted,synced_at',
-          'order': 'synced_at.asc',
-          'limit': '1000',
-          if (cursor != null) 'synced_at': 'gt.$cursor',
-        }),
-        headers: await _headers(),
-      );
-      _check(res);
-      final rows = (jsonDecode(res.body) as List).cast<Map<String, dynamic>>();
+      final rows = await _fetch(cursor);
       for (final r in rows) {
         if (await _apply(r['tbl'] as String, r['k'] as String,
             r['data'] as Map<String, dynamic>?, r['deleted'] == true)) {
@@ -533,8 +572,8 @@ class CloudSyncService extends ChangeNotifier {
 
   /// Comparable form of a row: sorted keys (Postgres reorders them) and
   /// numbers as doubles (the web can't tell 6 from 6.0).
-  static String _canon(Map<String, dynamic> row) => jsonEncode(
-      SplayTreeMap<String, Object?>.from(
+  static String _canon(Map<String, dynamic> row) =>
+      jsonEncode(SplayTreeMap<String, Object?>.from(
           row.map((k, v) => MapEntry(k, v is num ? v.toDouble() : v))));
 
   static String? _prefJson(SharedPreferences prefs, String k) {

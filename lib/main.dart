@@ -50,7 +50,6 @@ import 'widgets/app_lock_gate.dart';
 import 'widgets/cloud_sync_host.dart';
 
 import 'services/dev_api_server.dart';
-import 'services/cloud_sync_service.dart';
 import 'services/notification_service.dart';
 
 void main() async {
@@ -72,7 +71,6 @@ void main() async {
     databaseFactory = databaseFactoryFfiWebNoWebWorker;
     // The web factory has no default folder; file names are just keys.
     await databaseFactory.setDatabasesPath('/');
-    await CloudSyncService.completeWebRedirect();
   } else {
     await NotificationService().init();
   }

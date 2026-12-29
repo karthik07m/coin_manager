@@ -12,6 +12,7 @@ import '../utilities/theme_helper.dart';
 import '../utilities/functions.dart';
 import '../widgets/transaction_item.dart';
 import '../widgets/animated_list_item.dart';
+import '../utilities/responsive.dart';
 
 enum TransactionSortOption {
   newest,
@@ -485,7 +486,7 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
           ),
         ],
       ),
-      body: Column(
+      body: context.constrainedContent(Column(
         children: [
           // Collapsible header — slides up out of the way on scroll down and
           // eases back in on scroll up.
@@ -837,7 +838,7 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
             ),
           ),
         ],
-      ),
+      )),
     );
   }
 

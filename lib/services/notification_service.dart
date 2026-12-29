@@ -3,6 +3,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart'
 import 'package:timezone/data/latest.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
 import 'package:flutter_timezone/flutter_timezone.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 class NotificationService {
@@ -88,7 +89,7 @@ class NotificationService {
     required String body,
     required DateTime when,
   }) async {
-    if (when.isBefore(DateTime.now())) return;
+    if (kIsWeb || when.isBefore(DateTime.now())) return;
     try {
       final canScheduleExact = await canScheduleExactAlarms();
       final scheduleMode = canScheduleExact
@@ -129,6 +130,7 @@ class NotificationService {
 
   /// Cancel a set of previously-scheduled notification ids.
   Future<void> cancelIds(List<int> ids) async {
+    if (kIsWeb) return;
     for (final id in ids) {
       try {
         await flutterLocalNotificationsPlugin.cancel(id);
@@ -228,6 +230,7 @@ class NotificationService {
     required int hour,
     required int minute,
   }) async {
+    if (kIsWeb) return; // browsers get no reminders from this app
     try {
       await cancelDailyReminder();
 

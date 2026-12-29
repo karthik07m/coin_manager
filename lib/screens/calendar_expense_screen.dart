@@ -12,6 +12,7 @@ import '../utilities/theme_helper.dart';
 import '../utilities/functions.dart';
 import '../widgets/transaction_item.dart';
 import 'transaction_form.dart';
+import '../utilities/responsive.dart';
 
 /// Years the calendar covers. Home's month picker stops at the same ones,
 /// because TableCalendar breaks when opened outside its range.
@@ -153,7 +154,7 @@ class _CalendarExpenseScreenState extends State<CalendarExpenseScreen>
           ),
         ),
       ),
-      body: Consumer<TransactionProvider>(
+      body: context.constrainedContent(Consumer<TransactionProvider>(
         builder: (context, transactionProvider, child) {
           final transactionsByDay =
               transactionProvider.getTransactionsByDay(_focusedDay);
@@ -392,7 +393,7 @@ class _CalendarExpenseScreenState extends State<CalendarExpenseScreen>
             ),
           );
         },
-      ),
+      )),
     );
   }
 

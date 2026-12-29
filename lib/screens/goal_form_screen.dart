@@ -8,6 +8,7 @@ import '../models/goal.dart';
 import '../utilities/constants.dart';
 import '../utilities/theme_helper.dart';
 import '../widgets/calculator_field.dart';
+import '../utilities/responsive.dart';
 
 class GoalFormScreen extends StatefulWidget {
   static const String routeName = '/goal-form';
@@ -245,7 +246,7 @@ class _GoalFormScreenState extends State<GoalFormScreen> {
             ),
         ],
       ),
-      body: GestureDetector(
+      body: context.constrainedContent(GestureDetector(
         onTap: () => FocusScope.of(context).unfocus(),
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(AppDimensions.spacing16),
@@ -409,7 +410,7 @@ class _GoalFormScreenState extends State<GoalFormScreen> {
             ),
           ),
         ),
-      ),
+      )),
     );
   }
 }
