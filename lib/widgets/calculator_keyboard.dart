@@ -201,7 +201,7 @@ class _OperatorButton extends StatelessWidget {
                 style: AppTextStyles.h2.copyWith(
                   fontSize: 26,
                   fontWeight: FontWeight.w600,
-                  color: context.appAccent,
+                  color: context.appAccentText,
                 ),
               ),
             ),

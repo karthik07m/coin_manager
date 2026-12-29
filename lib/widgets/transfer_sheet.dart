@@ -203,6 +203,8 @@ class _TransferPageState extends State<_TransferPage> {
     final fromCode = codeFor(_fromId);
     final toCode = codeFor(_toId);
     final currency = currencySymbolForCode(fromCode);
+    final to = _accountById(_toId);
+    final cardOwed = to != null && to.isLiability ? to.currentBalance : 0.0;
 
     if (accounts.length < 2) {
       return Scaffold(
@@ -233,7 +235,7 @@ class _TransferPageState extends State<_TransferPage> {
             child: Text(
               'Save',
               style: AppTextStyles.button.copyWith(
-                color: _isValid ? context.appAccent : context.textSecondary,
+                color: _isValid ? context.appAccentText : context.textSecondary,
               ),
             ),
           ),
@@ -282,6 +284,16 @@ class _TransferPageState extends State<_TransferPage> {
                   ),
                 ],
               ),
+              if (cardOwed > 0 && !_isCrossCurrency)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: ActionChip(
+                    label: Text(
+                        'Pay all ${UtilityFunction.formatMoney(cardOwed, symbol: currency, showDecimals: true)} owed'),
+                    onPressed: () => setState(() =>
+                        _amountController.text = cardOwed.toStringAsFixed(2)),
+                  ),
+                ),
               const SizedBox(height: 24),
 
               _accountSelector(
@@ -468,6 +480,8 @@ class _TransferPageState extends State<_TransferPage> {
       firstDate: DateTime(2000),
       lastDate: DateTime.now(),
     );
-    if (picked != null) setState(() => _date = picked);
+    if (picked != null) {
+      setState(() => _date = UtilityFunction.withTimeOf(picked, _date));
+    }
   }
 }

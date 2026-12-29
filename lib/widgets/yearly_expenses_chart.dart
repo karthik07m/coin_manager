@@ -168,7 +168,7 @@ class _YearlyExpensesChartState extends State<YearlyExpensesChart> {
               child: Text(
                 _period.label,
                 style: AppTextStyles.bodySmall.copyWith(
-                  color: context.appAccent,
+                  color: context.appAccentText,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -296,7 +296,7 @@ class _YearlyExpensesChartState extends State<YearlyExpensesChart> {
                                   _monthLetters[_period.monthAt(i).month - 1],
                                   style: AppTextStyles.caption.copyWith(
                                     color: isSel
-                                        ? context.appAccent
+                                        ? context.appAccentText
                                         : (isNow
                                             ? context.textPrimary
                                             : context.textSecondary),
@@ -466,7 +466,7 @@ class _YearlyExpensesChartState extends State<YearlyExpensesChart> {
                     _chip(
                       context,
                       '${pctOfYear.toStringAsFixed(pctOfYear < 10 ? 1 : 0)}% of year',
-                      context.appAccent,
+                      context.appAccentText,
                       Icons.pie_chart_outline,
                     ),
                     if (avg > 0 && value > 0)
@@ -488,7 +488,7 @@ class _YearlyExpensesChartState extends State<YearlyExpensesChart> {
                 widget.onViewMonth!(month);
               },
               style: TextButton.styleFrom(
-                foregroundColor: context.appAccent,
+                foregroundColor: context.appAccentText,
                 backgroundColor: context.appAccent.withValues(alpha: 0.08),
                 padding:
                     const EdgeInsets.symmetric(horizontal: 14, vertical: 10),

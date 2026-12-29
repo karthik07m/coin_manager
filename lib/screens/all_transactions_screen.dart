@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
+import '../models/account.dart';
 import '../providers/transaction_provider.dart';
 import '../providers/category_provider.dart';
 import '../providers/account_provider.dart';
@@ -11,6 +12,7 @@ import '../utilities/theme_helper.dart';
 import '../utilities/functions.dart';
 import '../widgets/transaction_item.dart';
 import '../widgets/animated_list_item.dart';
+import '../utilities/responsive.dart';
 
 enum TransactionSortOption {
   newest,
@@ -26,6 +28,13 @@ class AllTransactionsScreen extends StatefulWidget {
   final DateTime? initialEndDate;
   final int? initialCategoryId;
   final int? initialAccountId;
+
+  /// Several at once, for a chart total or its "others" slice.
+  final Set<int>? initialCategoryIds;
+  final Set<int>? initialAccountIds;
+
+  /// True for expenses only, false for income only, null for both.
+  final bool? initialIsExpense;
   final bool hideFiltersInitially;
 
   const AllTransactionsScreen({
@@ -34,8 +43,72 @@ class AllTransactionsScreen extends StatefulWidget {
     this.initialEndDate,
     this.initialCategoryId,
     this.initialAccountId,
+    this.initialCategoryIds,
+    this.initialAccountIds,
+    this.initialIsExpense,
     this.hideFiltersInitially = false,
   });
+
+  /// Opens [month]'s transactions, limited to the given categories, accounts
+  /// or type. Null means all of them.
+  static Future<void> openMonth(
+    BuildContext context,
+    DateTime month, {
+    Set<int>? categoryIds,
+    Set<int>? accountIds,
+    bool? isExpense,
+  }) {
+    // One id uses the ordinary filter, which can name it and show a balance.
+    int? single(Set<int>? ids) => ids?.length == 1 ? ids!.first : null;
+    Set<int>? several(Set<int>? ids) => ids?.length == 1 ? null : ids;
+
+    return Navigator.push(
+      context,
+      PageRouteBuilder(
+        pageBuilder: (context, animation, secondaryAnimation) =>
+            AllTransactionsScreen(
+          initialStartDate: DateTime(month.year, month.month, 1),
+          initialEndDate: DateTime(month.year, month.month + 1, 0),
+          initialCategoryId: single(categoryIds),
+          initialAccountId: single(accountIds),
+          initialCategoryIds: several(categoryIds),
+          initialAccountIds: several(accountIds),
+          initialIsExpense: isExpense,
+          // The totals in the header don't say one type is missing; the
+          // filter bar does.
+          hideFiltersInitially: isExpense == null,
+        ),
+        transitionsBuilder: (context, animation, secondaryAnimation, child) {
+          final slideCurve = CurvedAnimation(
+            parent: animation,
+            curve: const Interval(0.0, 1.0, curve: Curves.easeOutCubic),
+          );
+          final fadeCurve = CurvedAnimation(
+            parent: animation,
+            curve: const Interval(0.0, 0.5, curve: Curves.easeIn),
+          );
+          final scaleCurve = CurvedAnimation(
+            parent: animation,
+            curve: const Interval(0.0, 0.8, curve: Curves.easeOutBack),
+          );
+          return SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0.15, 0.0),
+              end: Offset.zero,
+            ).animate(slideCurve),
+            child: FadeTransition(
+              opacity: fadeCurve,
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.95, end: 1.0).animate(scaleCurve),
+                child: child,
+              ),
+            ),
+          );
+        },
+        transitionDuration: const Duration(milliseconds: 500),
+      ),
+    );
+  }
 
   @override
   State<AllTransactionsScreen> createState() => _AllTransactionsScreenState();
@@ -52,12 +125,19 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
   bool? _isExpenseFilter; // null = all, true = expenses, false = income
   int? _selectedCategoryId;
   int? _selectedAccountId;
+  // Set by a chart; picking a single category or account replaces them.
+  Set<int>? _categoryIds;
+  Set<int>? _accountIds;
   double? _minAmount;
   double? _maxAmount;
   bool? _recurringFilter;
   bool? _receiptFilter;
   TransactionSortOption _sortOption = TransactionSortOption.newest;
   String _selectedDatePreset = 'This Month';
+
+  /// Whether the dates were picked on purpose. If not, a search looks
+  /// through everything instead of quietly stopping at this month.
+  late bool _datesChosen = widget.initialStartDate != null;
 
   // The header can be dismissed two ways, tracked separately so an auto-hide
   // from scrolling never overrides an explicit "hide" from the app bar.
@@ -91,6 +171,10 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
     if (widget.initialAccountId != null) {
       _selectedAccountId = widget.initialAccountId;
     }
+
+    _categoryIds = widget.initialCategoryIds;
+    _accountIds = widget.initialAccountIds;
+    _isExpenseFilter = widget.initialIsExpense;
 
     // Hide filters initially if requested (e.g., when coming from drill-down)
     _filtersHiddenByUser = widget.hideFiltersInitially;
@@ -182,6 +266,8 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
     var count = 0;
     if (_selectedCategoryId != null) count++;
     if (_selectedAccountId != null) count++;
+    if (_categoryIds != null) count++;
+    if (_accountIds != null) count++;
     if (_minAmount != null) count++;
     if (_maxAmount != null) count++;
     if (_recurringFilter != null) count++;
@@ -201,6 +287,8 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
     setState(() {
       _selectedCategoryId = null;
       _selectedAccountId = null;
+      _categoryIds = null;
+      _accountIds = null;
       _minAmount = null;
       _maxAmount = null;
       _recurringFilter = null;
@@ -217,11 +305,14 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
       _isExpenseFilter = null;
       _selectedCategoryId = null;
       _selectedAccountId = null;
+      _categoryIds = null;
+      _accountIds = null;
       _minAmount = null;
       _maxAmount = null;
       _recurringFilter = null;
       _receiptFilter = null;
       _sortOption = TransactionSortOption.newest;
+      _datesChosen = false;
       _selectedDatePreset = 'This Month';
       _startDate = DateTime(now.year, now.month, 1);
       _endDate = DateTime(now.year, now.month + 1, 0);
@@ -246,6 +337,13 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
     final normalized = value.replaceAll(',', '').trim();
     if (normalized.isEmpty) return null;
     return double.tryParse(normalized);
+  }
+
+  void _onSearchChanged(String value) {
+    setState(() => _searchQuery = value);
+    if (_datesChosen) return;
+    final preset = value.trim().isEmpty ? 'This Month' : 'All Time';
+    if (preset != _selectedDatePreset) _applyDatePreset(preset);
   }
 
   void _applyDatePreset(String preset) {
@@ -276,6 +374,10 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
           _startDate = DateTime(now.year, 1, 1);
           _endDate = DateTime(now.year, 12, 31);
           break;
+        case 'All Time':
+          _startDate = DateTime(2000);
+          _endDate = now;
+          break;
         case 'Custom':
           // Keep current dates
           break;
@@ -293,6 +395,7 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
     );
     if (picked != null) {
       setState(() {
+        _datesChosen = true;
         _startDate = picked;
         _selectedDatePreset = 'Custom';
         if (_endDate.isBefore(_startDate)) {
@@ -312,6 +415,7 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
     );
     if (picked != null) {
       setState(() {
+        _datesChosen = true;
         _endDate = picked;
         _selectedDatePreset = 'Custom';
       });
@@ -324,7 +428,15 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(
-        title: const Text('All Transactions'),
+        title: Text(
+          (_selectedAccountId == null
+                  ? null
+                  : context
+                      .watch<AccountProvider>()
+                      .getAccountById(_selectedAccountId!)
+                      ?.name) ??
+              'All Transactions',
+        ),
         elevation: 0,
         actions: [
           IconButton(
@@ -374,7 +486,7 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
           ),
         ],
       ),
-      body: Column(
+      body: context.constrainedContent(Column(
         children: [
           // Collapsible header — slides up out of the way on scroll down and
           // eases back in on scroll up.
@@ -412,6 +524,7 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
                           _buildPresetChip('This Month'),
                           _buildPresetChip('Last 3 Months'),
                           _buildPresetChip('This Year'),
+                          _buildPresetChip('All Time'),
                         ],
                       ),
                     ),
@@ -498,10 +611,8 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
                                   icon: Icon(Icons.clear,
                                       size: 18, color: context.textSecondary),
                                   onPressed: () {
-                                    setState(() {
-                                      _searchController.clear();
-                                      _searchQuery = '';
-                                    });
+                                    _searchController.clear();
+                                    _onSearchChanged('');
                                   },
                                 )
                               : null,
@@ -510,7 +621,7 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
                           contentPadding: EdgeInsets.zero,
                         ),
                         onChanged: (value) =>
-                            setState(() => _searchQuery = value),
+                            _onSearchChanged(value),
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -587,10 +698,20 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
                     return false;
                   }
 
+                  if (_categoryIds != null &&
+                      !_categoryIds!.contains(t.categoryId)) {
+                    return false;
+                  }
+
                   // Account filter
                   if (_selectedAccountId != null &&
                       t.accountId != _selectedAccountId &&
                       t.transferAccountId != _selectedAccountId) {
+                    return false;
+                  }
+
+                  if (_accountIds != null &&
+                      !_accountIds!.contains(t.accountId)) {
                     return false;
                   }
 
@@ -656,7 +777,7 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
                         totalIncome += amt;
                       }
                     }
-                  } else if (!transaction.isLoan || _selectedAccountId != null) {
+                  } else {
                     if (transaction.isExpense) {
                       totalExpense += amt;
                     } else {
@@ -665,24 +786,15 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
                   }
                 }
 
-                double? accountBalance;
-                double? openingBalance;
-                if (_selectedAccountId != null) {
-                  final acc = accountProvider.getAccountById(_selectedAccountId!);
-                  if (acc != null) {
-                    accountBalance = acc.currentBalance;
-                    // Shown so the balance can be reconciled: the totals below
-                    // only cover transactions, and without the opening figure
-                    // the balance looks like it came from nowhere.
-                    openingBalance = acc.initialBalance;
-                  }
-                }
+                final selectedAccount = _selectedAccountId == null
+                    ? null
+                    : accountProvider.getAccountById(_selectedAccountId!);
 
                 return Column(
                   children: [
                     // Summary bar
                     _buildSummaryBar(filteredTransactions.length, totalIncome,
-                        totalExpense, accountBalance, openingBalance),
+                        totalExpense, selectedAccount),
 
                     // Transaction list
                     Expanded(
@@ -710,6 +822,7 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
                                   child: TransactionItem(
                                     transaction,
                                     categoryMap[transaction.categoryId],
+                                    showAccount: _selectedAccountId == null,
                                     key: ValueKey('item_${transaction.id}'),
                                   ),
                                 ),
@@ -725,7 +838,7 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
             ),
           ),
         ],
-      ),
+      )),
     );
   }
 
@@ -736,7 +849,10 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          onTap: () => _applyDatePreset(label),
+          onTap: () {
+            _datesChosen = true;
+            _applyDatePreset(label);
+          },
           borderRadius: BorderRadius.circular(20),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -768,7 +884,7 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
     final isSelected = _isExpenseFilter == isExpense;
     Color chipColor;
     if (isExpense == null) {
-      chipColor = context.appAccent;
+      chipColor = context.appAccentText;
     } else if (isExpense) {
       chipColor = AppColors.negative;
     } else {
@@ -842,7 +958,10 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
                 if (_selectedDatePreset != 'This Month')
                   _buildActiveFilterChip(
                     _selectedDatePreset,
-                    () => _applyDatePreset('This Month'),
+                    () {
+                      _datesChosen = true;
+                      _applyDatePreset('This Month');
+                    },
                   ),
                 if (category != null)
                   _buildActiveFilterChip(
@@ -853,6 +972,16 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
                   _buildActiveFilterChip(
                     account.name,
                     () => setState(() => _selectedAccountId = null),
+                  ),
+                if (_categoryIds != null)
+                  _buildActiveFilterChip(
+                    '${_categoryIds!.length} categories',
+                    () => setState(() => _categoryIds = null),
+                  ),
+                if (_accountIds != null)
+                  _buildActiveFilterChip(
+                    '${_accountIds!.length} accounts',
+                    () => setState(() => _accountIds = null),
                   ),
                 if (_minAmount != null)
                   _buildActiveFilterChip(
@@ -921,7 +1050,7 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  color: context.appAccent,
+                  color: context.appAccentText,
                   fontSize: 11,
                   fontWeight: FontWeight.w700,
                 ),
@@ -945,10 +1074,9 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
   Widget _buildSummaryBar(
     int count,
     double income,
-    double expense, [
-    double? accountBalance,
-    double? openingBalance,
-  ]) {
+    double expense,
+    Account? account,
+  ) {
     final currencySymbol = context.watch<SettingsProvider>().currencySymbol;
     final currencyCode = context.watch<SettingsProvider>().currencyCode;
 
@@ -971,7 +1099,7 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
       );
     }
 
-    return Padding(
+    final bar = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       child: Row(
         children: [
@@ -998,12 +1126,6 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
               reverse: true,
               child: Row(
                 children: [
-                  if (openingBalance != null)
-                    chip(
-                      'Opening: ${UtilityFunction.addCommaWithSign(openingBalance, currencySymbol: currencySymbol)}',
-                      context.textSecondary,
-                      bold: false,
-                    ),
                   chip(
                     '+${UtilityFunction.addCommaWithSign(income, currencySymbol: currencySymbol, currencyCode: currencyCode)}',
                     AppColors.positive,
@@ -1012,17 +1134,49 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
                     '-${UtilityFunction.addCommaWithSign(expense, currencySymbol: currencySymbol)}',
                     AppColors.negative,
                   ),
-                  if (accountBalance != null)
-                    chip(
-                      'Bal: ${UtilityFunction.addCommaWithSign(accountBalance, currencySymbol: currencySymbol)}',
-                      context.appAccent,
-                    ),
                 ],
               ),
             ),
           ),
         ],
       ),
+    );
+    if (account == null) return bar;
+
+    // The totals above only cover transactions; without the opening figure
+    // the balance looks like it came from nowhere.
+    final symbol = account.currency.isEmpty
+        ? currencySymbol
+        : currencySymbolForCode(account.currency);
+    String money(double v) =>
+        UtilityFunction.formatMoney(v, symbol: symbol, showDecimals: true);
+    return Column(
+      children: [
+        bar,
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text('Started at ${money(account.initialBalance)}',
+                    style: AppTextStyles.bodySmall
+                        .copyWith(color: context.textSecondary)),
+              ),
+              Text(
+                account.isLiability
+                    ? 'Owed ${money(account.currentBalance)}'
+                    : 'Balance ${money(account.currentBalance)}',
+                style: AppTextStyles.bodyMedium.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: account.isLiability || account.currentBalance < 0
+                      ? AppColors.negative
+                      : context.textPrimary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -1077,6 +1231,12 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
               color: context.textSecondary,
             ),
           ),
+          if (_searchQuery.trim().isNotEmpty &&
+              _startDate.isAfter(DateTime(2000)))
+            TextButton(
+              onPressed: () => _applyDatePreset('All Time'),
+              child: const Text('Search all dates'),
+            ),
         ],
       ),
     );
@@ -1401,7 +1561,7 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
-                    color: isSelected ? context.appAccent : context.textPrimary,
+                    color: isSelected ? context.appAccentText : context.textPrimary,
                   ),
                 ),
               ),
@@ -1448,18 +1608,20 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
   }
 
   Widget _buildAccountChip(int? id, String name, StateSetter setSheetState) {
+    final isSelected = _selectedAccountId == id && _accountIds == null;
     return _buildSheetChip(
       label: name,
-      isSelected: _selectedAccountId == id,
+      isSelected: isSelected,
       leading: Icon(
         id == null ? Icons.all_inbox_outlined : Icons.account_balance_wallet,
         size: 16,
-        color: _selectedAccountId == id
-            ? context.appAccent
-            : context.textSecondary,
+        color: isSelected ? context.appAccent : context.textSecondary,
       ),
       onTap: () {
-        setState(() => _selectedAccountId = id);
+        setState(() {
+          _selectedAccountId = id;
+          _accountIds = null;
+        });
         setSheetState(() {});
       },
     );
@@ -1467,7 +1629,7 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
 
   Widget _buildCategoryChip(
       int? id, String name, String? icon, StateSetter setSheetState) {
-    final isSelected = _selectedCategoryId == id;
+    final isSelected = _selectedCategoryId == id && _categoryIds == null;
     return _buildSheetChip(
       label: name,
       isSelected: isSelected,
@@ -1488,7 +1650,10 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
               ),
             ),
       onTap: () {
-        setState(() => _selectedCategoryId = id);
+        setState(() {
+          _selectedCategoryId = id;
+          _categoryIds = null;
+        });
         setSheetState(() {});
       },
     );

@@ -10,6 +10,7 @@ import '../utilities/functions.dart';
 import '../utilities/theme_helper.dart';
 import 'goal_form_screen.dart';
 import 'goal_detail_screen.dart';
+import '../utilities/responsive.dart';
 
 enum _GoalFilter { all, active, achieved }
 
@@ -49,12 +50,12 @@ class _GoalListScreenState extends State<GoalListScreen> {
           ),
         ),
       ),
-      body: Consumer2<GoalProvider, SettingsProvider>(
+      body: context.constrainedContent(Consumer2<GoalProvider, SettingsProvider>(
         builder: (context, goalProvider, settingsProvider, child) {
           final currencySymbol = settingsProvider.currencySymbol;
           return _buildGoalList(goalProvider, currencySymbol);
         },
-      ),
+      )),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () {
           Navigator.push(
@@ -87,9 +88,9 @@ class _GoalListScreenState extends State<GoalListScreen> {
       child: ListView(
         scrollDirection: Axis.horizontal,
         children: [
-          _buildFilterChip('All', _GoalFilter.all, context.appAccent),
+          _buildFilterChip('All', _GoalFilter.all, context.appAccentText),
           const SizedBox(width: 8),
-          _buildFilterChip('Active', _GoalFilter.active, context.appAccent),
+          _buildFilterChip('Active', _GoalFilter.active, context.appAccentText),
           const SizedBox(width: 8),
           _buildFilterChip(
               'Achieved', _GoalFilter.achieved, AppColors.positive),

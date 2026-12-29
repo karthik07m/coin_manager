@@ -81,7 +81,7 @@ class DebtSummaryWidget extends StatelessWidget {
                           style: AppTextStyles.caption.copyWith(
                             color: overdueCount > 0
                                 ? AppColors.negative
-                                : context.appAccent,
+                                : context.appAccentText,
                             fontWeight: FontWeight.w600,
                             fontSize: 11,
                           ),

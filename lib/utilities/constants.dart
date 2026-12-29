@@ -624,6 +624,31 @@ const List<AppCurrency> appCurrencies = [
   AppCurrency('CHF', 'Fr', 'Swiss Franc', '🇨🇭'),
 ];
 
+const _euroCountries = {
+  'AT', 'BE', 'BG', 'CY', 'DE', 'EE', 'ES', 'FI', 'FR', 'GR', 'HR', //
+  'IE', 'IT', 'LT', 'LU', 'LV', 'MT', 'NL', 'PT', 'SI', 'SK',
+};
+
+/// Starting currency for a phone's region (ISO country code). Regions whose
+/// currency the app doesn't offer start on US dollars.
+AppCurrency currencyForCountry(String? country) {
+  final code = _euroCountries.contains(country)
+      ? 'EUR'
+      : const {
+          'IN': 'INR',
+          'GB': 'GBP',
+          'JP': 'JPY',
+          'AU': 'AUD',
+          'CA': 'CAD',
+          'CN': 'CNY',
+          'SG': 'SGD',
+          'AE': 'AED',
+          'CH': 'CHF',
+          'LI': 'CHF',
+        }[country];
+  return currencyForCode(code ?? 'USD')!;
+}
+
 /// Currency for a code, or null when unknown.
 AppCurrency? currencyForCode(String? code) {
   if (code == null || code.isEmpty) return null;

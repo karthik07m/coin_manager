@@ -13,6 +13,7 @@ import '../utilities/theme_helper.dart';
 import '../widgets/empty_transaction_state.dart';
 import '../widgets/shimmer_loading.dart';
 import 'all_transactions_screen.dart';
+import '../utilities/responsive.dart';
 
 class TransactionList extends StatefulWidget {
   const TransactionList({super.key});
@@ -33,7 +34,6 @@ class _TransactionListState extends State<TransactionList> {
   // guessing a fixed per-item pixel width.
   late List<GlobalKey> _monthItemKeys;
   int? _selectedCategoryFilter;
-  bool _initialized = false;
   bool _wasVisible = false;
   bool _isJumpingToMonth = false;
   VoidCallback? _pendingSettleListener;
@@ -63,14 +63,6 @@ class _TransactionListState extends State<TransactionList> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // Load transactions once after the widget is inserted into the tree.
-    // Previously this happened inside build() which violates Flutter best
-    // practices (side-effects must not occur during widget construction).
-    if (!_initialized) {
-      _initialized = true;
-      _loadTransactions();
-    }
-
     // This screen is built inside the menu's IndexedStack while hidden, so the
     // initState centering runs before the tab is ever shown. The menu wraps
     // each tab in a TickerMode(enabled: isSelected); reading it here makes this
@@ -78,6 +70,9 @@ class _TransactionListState extends State<TransactionList> {
     // the current month exactly when the user lands on it.
     final visible = TickerMode.of(context);
     if (visible && !_wasVisible) {
+      // Other screens share the transaction list and may have loaded another
+      // month into it while this one was hidden.
+      _loadTransactions();
       final index = _months.indexWhere((m) =>
           m.year == _selectedDate.year && m.month == _selectedDate.month);
       WidgetsBinding.instance
@@ -316,7 +311,7 @@ class _TransactionListState extends State<TransactionList> {
 
   @override
   Widget build(BuildContext context) {
-    return Consumer2<TransactionProvider, CategoryProvider>(
+    return context.constrainedContent(Consumer2<TransactionProvider, CategoryProvider>(
         builder: (context, transactionProvider, categoryProvider, child) {
       // Show shimmer skeleton while first load is in progress.
       // This replaces the jarring empty → content flash.
@@ -505,7 +500,7 @@ class _TransactionListState extends State<TransactionList> {
           ],
         ),
       );
-    });
+    }));
   }
 
   void _enterSelection(String id) {
@@ -919,7 +914,7 @@ class _TransactionListState extends State<TransactionList> {
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-                  color: isSelected ? context.appAccent : context.textPrimary,
+                  color: isSelected ? context.appAccentText : context.textPrimary,
                 ),
               ),
             ],

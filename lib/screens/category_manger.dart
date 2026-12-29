@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/category_provider.dart';
+import '../providers/monthly_budget_provider.dart';
 import '../models/category.dart';
 import '../utilities/constants.dart';
 import '../utilities/theme_helper.dart';
 import '../widgets/category_editor_sheet.dart';
+import '../utilities/responsive.dart';
 
 class CategoryManagementScreen extends StatefulWidget {
   static const routeName = '/crud-category';
@@ -67,6 +69,7 @@ class _CategoryManagementScreenState extends State<CategoryManagementScreen> {
         await provider.addCategory(category);
       } else {
         await provider.updateCategory(category);
+        if (mounted) await context.read<MonthlyBudgetProvider>().reload();
       }
     } catch (e) {
       if (!mounted) return;
@@ -90,7 +93,8 @@ class _CategoryManagementScreenState extends State<CategoryManagementScreen> {
         ),
         title: const Text('Delete category'),
         content: Text(
-          'Delete "${category.name}"? This removes it from budgets and can\'t be undone.',
+          'Delete "${category.name}"? This removes it from budgets and can\'t be undone. '
+          'Its past transactions stay, shown as "Unknown Category".',
         ),
         actions: [
           TextButton(
@@ -113,6 +117,7 @@ class _CategoryManagementScreenState extends State<CategoryManagementScreen> {
       if (!mounted) return;
       await Provider.of<CategoryProvider>(context, listen: false)
           .deleteCategory(category.id ?? 0);
+      if (mounted) await context.read<MonthlyBudgetProvider>().reload();
     }
   }
 
@@ -130,7 +135,7 @@ class _CategoryManagementScreenState extends State<CategoryManagementScreen> {
           ),
         ],
       ),
-      body: SafeArea(
+      body: context.constrainedContent(SafeArea(
         child: Column(
           children: [
             // Segmented Expense / Income toggle (same pattern as Charts)
@@ -183,7 +188,7 @@ class _CategoryManagementScreenState extends State<CategoryManagementScreen> {
             ),
           ],
         ),
-      ),
+      )),
     );
   }
 
@@ -332,7 +337,7 @@ class _CategoryManagementScreenState extends State<CategoryManagementScreen> {
             Text(
               'Add category',
               style: AppTextStyles.bodyLarge.copyWith(
-                color: context.appAccent,
+                color: context.appAccentText,
                 fontWeight: FontWeight.w700,
               ),
             ),

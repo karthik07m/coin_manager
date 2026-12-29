@@ -538,7 +538,10 @@ class _BudgetExpensesChartWidgetState extends State<BudgetExpensesChartWidget>
         .toList();
     final projectedTotal = BudgetProjection.compute(
       monthExpensesToDate: monthExpenses,
-      upcomingRecurring: transactionProvider.allUpcomingTransactions,
+      upcomingRecurring: transactionProvider.allUpcomingTransactions
+          .where(countsTowardBudget)
+          .toList(),
+      amountOf: transactionProvider.baseAmount,
       selectedMonth: selectedMonth,
       totalBudget: totalBudget,
     ).projected;

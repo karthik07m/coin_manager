@@ -3,26 +3,31 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:fl_chart/fl_chart.dart';
+import 'package:intl/intl.dart';
 import '../../models/category_amount.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/theme_helper.dart';
 import '../../utilities/functions.dart';
 import '../../utilities/responsive.dart';
 import '../../screens/all_transactions_screen.dart';
+import 'other_slice_label.dart';
 
 class CategoriesPieChart extends StatefulWidget {
   final double screenHeight;
   final List<CategoryAmount> categories;
-  final double totalExpenses;
   final DateTime currentMonth;
+
+  /// Spending per category id in the month before. Empty means there is
+  /// nothing to compare with, so rows show no change.
+  final Map<int, double> previousAmounts;
   final int resetSelectionToken;
 
   const CategoriesPieChart({
     super.key,
     required this.screenHeight,
     required this.categories,
-    required this.totalExpenses,
     required this.currentMonth,
+    this.previousAmounts = const {},
     this.resetSelectionToken = 0,
   });
 
@@ -37,8 +42,10 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
   static const Curve _selectionAnimationCurve = Curves.easeOutCubic;
 
   int? _touchedIndex;
-  Set<String> _selectedCategories = {};
-  bool _hasUserChangedSelection = false;
+
+  /// Unticked categories. Everything else shows, including categories that
+  /// appear later.
+  final Set<int> _hiddenIds = {};
 
   // Animation controller for entrance animation
   late AnimationController _animationController;
@@ -73,69 +80,33 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.resetSelectionToken != widget.resetSelectionToken ||
         oldWidget.currentMonth != widget.currentMonth) {
-      _selectAllCategories();
-      return;
-    }
-    _selectAllCategoriesIfNeeded();
-  }
-
-  void _selectAllCategories() {
-    _selectedCategories = widget.categories.map((c) => c.name).toSet();
-    _hasUserChangedSelection = false;
-    _touchedIndex = null;
-  }
-
-  void _selectAllCategoriesIfNeeded() {
-    if (_hasUserChangedSelection || widget.categories.isEmpty) return;
-    _selectAllCategories();
-  }
-
-  void _toggleCategory(String name, bool isSelected) {
-    setState(() {
-      if (isSelected) {
-        _selectedCategories.remove(name);
-      } else {
-        _selectedCategories.add(name);
-      }
-      _hasUserChangedSelection = true;
+      _hiddenIds.clear();
       _touchedIndex = null;
-    });
+    }
   }
 
-  void _setCategorySelected(String name, bool selected) {
+  void _setSelected(int id, bool selected) {
     setState(() {
-      if (selected) {
-        _selectedCategories.add(name);
-      } else {
-        _selectedCategories.remove(name);
-      }
-      _hasUserChangedSelection = true;
+      selected ? _hiddenIds.remove(id) : _hiddenIds.add(id);
       _touchedIndex = null;
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    _selectAllCategoriesIfNeeded();
-
     // 1. Sort all categories by amount descending
-    final sortedCategories = List<CategoryAmount>.from(widget.categories)
-      ..sort((a, b) => b.amount.compareTo(a.amount));
+    final sortedCategories = withDistinctColors(
+      List.of(widget.categories)..sort((a, b) => b.amount.compareTo(a.amount)),
+      AppColors.categoryPalette,
+    );
 
-    // 2. Filter for chart based on sorted list
-    final displayCategories = sortedCategories
-        .where((cat) => _selectedCategories.contains(cat.name))
-        .take(6)
+    // 2. The ticked ones. The slices, every percentage and the total all come
+    // from this same list.
+    final selected = sortedCategories
+        .where((cat) => !_hiddenIds.contains(cat.id))
         .toList();
-
-    final filteredTotal =
-        displayCategories.fold(0.0, (sum, cat) => sum + cat.amount);
-
-    // Center "Total" reflects every SELECTED category (not just the top 6
-    // drawn), so unchecking a category always subtracts its amount.
-    final selectedTotal = sortedCategories
-        .where((cat) => _selectedCategories.contains(cat.name))
-        .fold(0.0, (sum, cat) => sum + cat.amount);
+    final displayCategories = donutSlices(selected);
+    final selectedTotal = selected.fold(0.0, (sum, cat) => sum + cat.amount);
 
     final hasSelection = displayCategories.isNotEmpty;
     // Don't use swap animation during the entrance sweep to avoid lag
@@ -149,11 +120,13 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              'Spending Breakdown',
-              style: AppTextStyles.h3.copyWith(
-                fontWeight: FontWeight.bold,
-                fontSize: 18,
+            Expanded(
+              child: Text(
+                'Spending Breakdown',
+                style: AppTextStyles.h3.copyWith(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 18,
+                ),
               ),
             ),
             if (hasSelection)
@@ -172,7 +145,7 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
                 child: Text(
                   UtilityFunction.addCommaWithSign(selectedTotal),
                   style: AppTextStyles.bodyMedium.copyWith(
-                    color: context.appAccent,
+                    color: context.appAccentText,
                     fontWeight: FontWeight.bold,
                     fontSize: 14,
                   ),
@@ -199,8 +172,8 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
                         children: [
                           PieChart(
                             PieChartData(
-                              sections: _buildPieChartSections(
-                                  displayCategories, sortedCategories),
+                              sections:
+                                  _buildPieChartSections(displayCategories),
                               sectionsSpace:
                                   2, // Small gap for professional look
                               centerSpaceRadius: _centerSpaceRadius, // Donut
@@ -214,12 +187,12 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
                                       index >= 0 &&
                                       index < displayCategories.length;
 
-                                  // Release over a slice → open that category.
+                                  // Release over a slice → open its list.
                                   if (event is FlTapUpEvent) {
                                     if (validIndex) {
                                       HapticFeedback.selectionClick();
                                       _openTransactions(
-                                          displayCategories[index].id);
+                                          displayCategories[index].ids);
                                     }
                                     setState(() => _touchedIndex = null);
                                     return;
@@ -252,16 +225,24 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
                                     ? displayCategories[_touchedIndex!]
                                     : null;
                                 final double selPct =
-                                    (sel != null && filteredTotal > 0)
-                                        ? sel.amount / filteredTotal * 100
+                                    (sel != null && selectedTotal > 0)
+                                        ? sel.amount / selectedTotal * 100
                                         : 0.0;
                                 final Color selColor =
                                     hasTouched && sel != null
                                         ? sel.color
-                                        : context.appAccent;
+                                        : context.appAccentText;
 
                                 return GestureDetector(
-                                  onTap: () => _openTransactions(sel?.id),
+                                  // The list has to match the total above it,
+                                  // so unticked categories stay out of it.
+                                  onTap: () => _openTransactions(sel?.ids ??
+                                      (selected.length ==
+                                              sortedCategories.length
+                                          ? null
+                                          : {
+                                              for (final c in selected) c.id
+                                            })),
                                   child: Column(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
@@ -287,7 +268,7 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
                                         style: AppTextStyles.h2.copyWith(
                                           color: hasTouched
                                               ? selColor
-                                              : context.appAccent,
+                                              : context.appAccentText,
                                           fontWeight: FontWeight.bold,
                                           fontSize: 22,
                                         ),
@@ -334,7 +315,7 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
                                                     style: AppTextStyles
                                                         .bodySmall
                                                         .copyWith(
-                                                      color: context.appAccent,
+                                                      color: context.appAccentText,
                                                       fontWeight:
                                                           FontWeight.w600,
                                                       fontSize: 11,
@@ -359,6 +340,21 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
 
         const SizedBox(height: 28),
 
+        // An unfinished month against a whole one: say so.
+        if (widget.previousAmounts.isNotEmpty &&
+            sortedCategories.isNotEmpty &&
+            DateUtils.isSameMonth(widget.currentMonth, DateTime.now()))
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text(
+              'This month so far, compared with all of $_previousMonthName',
+              style: AppTextStyles.caption.copyWith(
+                color: context.textSecondary,
+                fontSize: 12,
+              ),
+            ),
+          ),
+
         // Categories List
         ListView.separated(
           shrinkWrap: true,
@@ -367,15 +363,15 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
           separatorBuilder: (context, index) => const SizedBox(height: 14),
           itemBuilder: (context, index) {
             final category = sortedCategories[index];
-            final percentage = filteredTotal > 0
-                ? (category.amount / filteredTotal * 100)
+            final percentage = selectedTotal > 0
+                ? (category.amount / selectedTotal * 100)
                 : 0.0;
-            final isSelected = _selectedCategories.contains(category.name);
+            final isSelected = !_hiddenIds.contains(category.id);
             final color = category.color;
 
             return InkWell(
               onTap: () {
-                _toggleCategory(category.name, isSelected);
+                _setSelected(category.id, !isSelected);
               },
               borderRadius: BorderRadius.circular(16),
               child: AnimatedContainer(
@@ -402,10 +398,7 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
                       child: Checkbox(
                         value: isSelected,
                         onChanged: (value) {
-                          _setCategorySelected(
-                            category.name,
-                            value == true,
-                          );
+                          _setSelected(category.id, value == true);
                         },
                         activeColor: color,
                         shape: RoundedRectangleBorder(
@@ -481,6 +474,10 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
                               );
                             },
                           ),
+                          if (widget.previousAmounts.isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            _buildChange(category),
+                          ],
                         ],
                       ),
                     ),
@@ -493,8 +490,12 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
                         AnimatedDefaultTextStyle(
                           duration: _selectionAnimationDuration,
                           curve: _selectionAnimationCurve,
+                          // Text stays in the text colour: yellow or light
+                          // green figures were unreadable on a light theme.
                           style: AppTextStyles.h3.copyWith(
-                            color: isSelected ? color : context.textSecondary,
+                            color: isSelected
+                                ? context.textPrimary
+                                : context.textSecondary,
                             fontWeight: FontWeight.bold,
                             fontSize: 15,
                           ),
@@ -504,10 +505,11 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '${percentage < 10 ? percentage.toStringAsFixed(1) : percentage.round()}%',
+                          isSelected
+                              ? '${percentage < 10 ? percentage.toStringAsFixed(1) : percentage.round()}%'
+                              : 'Hidden',
                           style: AppTextStyles.bodySmall.copyWith(
-                            color: (isSelected ? color : context.textSecondary)
-                                .withValues(alpha: 0.75),
+                            color: context.textSecondary,
                             fontWeight: FontWeight.w600,
                             fontSize: 11,
                           ),
@@ -520,7 +522,7 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
                     InkWell(
                       onTap: () {
                         HapticFeedback.selectionClick();
-                        _openTransactions(category.id);
+                        _openTransactions(category.ids);
                       },
                       borderRadius: BorderRadius.circular(20),
                       child: Padding(
@@ -538,6 +540,53 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
               ),
             );
           },
+        ),
+      ],
+    );
+  }
+
+  String get _previousMonthName => DateFormat('MMM').format(
+      DateTime(widget.currentMonth.year, widget.currentMonth.month - 1));
+
+  /// How a category moved since the month before, e.g. "↑ $60 vs Nov".
+  Widget _buildChange(CategoryAmount category) {
+    final previous = widget.previousAmounts[category.id] ?? 0;
+    final delta = category.amount - previous;
+    // Under half a unit would print as a change of 0.
+    final same = delta.abs() < 0.5;
+    final up = delta > 0;
+    final text = previous <= 0
+        ? 'None in $_previousMonthName'
+        : same
+            ? 'Same as $_previousMonthName'
+            : '${UtilityFunction.formatMoney(delta.abs())} vs $_previousMonthName';
+    final color = previous <= 0 || same
+        ? context.textSecondary
+        : up
+            ? AppColors.negative
+            : AppColors.positive;
+
+    return Row(
+      children: [
+        if (previous > 0 && !same)
+          Icon(
+            up ? Icons.arrow_upward : Icons.arrow_downward,
+            size: 12,
+            color: color,
+            semanticLabel: up ? 'Up' : 'Down',
+          ),
+        if (previous > 0 && !same) const SizedBox(width: 2),
+        Flexible(
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppTextStyles.bodySmall.copyWith(
+              color: color,
+              fontWeight: FontWeight.w600,
+              fontSize: 11,
+            ),
+          ),
         ),
       ],
     );
@@ -566,20 +615,24 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
           ),
           const SizedBox(height: 12),
           Text(
-            'No Categories Selected',
+            widget.categories.isEmpty
+                ? 'No spending this month'
+                : 'No categories selected',
             style: AppTextStyles.bodyMedium.copyWith(
               color: context.textSecondary,
               fontWeight: FontWeight.w600,
             ),
           ),
-          const SizedBox(height: 6),
-          Text(
-            'Select categories below to view chart',
-            style: AppTextStyles.caption.copyWith(
-              color: context.textSecondary.withValues(alpha: 0.7),
-              fontSize: 12,
+          if (widget.categories.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Tick a category below to see it here',
+              style: AppTextStyles.caption.copyWith(
+                color: context.textSecondary.withValues(alpha: 0.7),
+                fontSize: 12,
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );
@@ -600,61 +653,17 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
   double get _sectionRadius => (_donutExtent * 0.167).clamp(34.0, 62.0);
   double get _sectionRadiusTouched => _sectionRadius * 1.16;
 
-  void _openTransactions(int? categoryId) {
-    final startDate =
-        DateTime(widget.currentMonth.year, widget.currentMonth.month, 1);
-    final endDate =
-        DateTime(widget.currentMonth.year, widget.currentMonth.month + 1, 0);
-
-    Navigator.push(
-      context,
-      PageRouteBuilder(
-        pageBuilder: (context, animation, secondaryAnimation) =>
-            AllTransactionsScreen(
-          initialStartDate: startDate,
-          initialEndDate: endDate,
-          initialCategoryId: categoryId,
-          hideFiltersInitially: true,
-        ),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          final slideCurve = CurvedAnimation(
-            parent: animation,
-            curve: const Interval(0.0, 1.0, curve: Curves.easeOutCubic),
-          );
-          final fadeCurve = CurvedAnimation(
-            parent: animation,
-            curve: const Interval(0.0, 0.5, curve: Curves.easeIn),
-          );
-          final scaleCurve = CurvedAnimation(
-            parent: animation,
-            curve: const Interval(0.0, 0.8, curve: Curves.easeOutBack),
-          );
-          return SlideTransition(
-            position: Tween<Offset>(
-              begin: const Offset(0.15, 0.0),
-              end: Offset.zero,
-            ).animate(slideCurve),
-            child: FadeTransition(
-              opacity: fadeCurve,
-              child: ScaleTransition(
-                scale: Tween<double>(begin: 0.95, end: 1.0).animate(scaleCurve),
-                child: child,
-              ),
-            ),
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 500),
-      ),
-    ).then((_) {
-      if (mounted) {
-        setState(() => _touchedIndex = null);
-      }
+  /// Null opens every category.
+  void _openTransactions(Set<int>? categoryIds) {
+    AllTransactionsScreen.openMonth(context, widget.currentMonth,
+            categoryIds: categoryIds)
+        .then((_) {
+      if (mounted) setState(() => _touchedIndex = null);
     });
   }
 
   List<PieChartSectionData> _buildPieChartSections(
-      List<CategoryAmount> categories,
-      List<CategoryAmount> allSortedCategories) {
+      List<CategoryAmount> categories) {
     // 1. Calculate total for visible slices
     final totalVisible = categories.fold(0.0, (sum, cat) => sum + cat.amount);
 
@@ -691,14 +700,14 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
         showTitle: percentage >= 3,
         // Name only where the slice is wide enough to hold it; smaller
         // slices keep the % alone and are identified by the list below.
-        title: percentage >= 15
+        title: percentage >= 15 && cat.name.length <= 8
             ? '${cat.name}\n${percentage.toStringAsFixed(1)}%'
             : percentage < 10
                 ? '${percentage.round()}%'
                 : '${percentage.toStringAsFixed(1)}%',
         titlePositionPercentageOffset: 0.5,
         titleStyle: AppTextStyles.bodySmall.copyWith(
-          color: Colors.white,
+          color: onSliceColor(color),
           fontWeight: FontWeight.bold,
           fontSize: isTouched ? 16 : 13, // Larger text when touched
           shadows: isTouched
@@ -713,7 +722,15 @@ class CategoriesPieChartState extends State<CategoriesPieChart>
         ),
         // Category icon floats just outside the ring for major slices, and
         // enlarges on touch. Offset 1.35 keeps it clear of the in-slice %.
-        badgeWidget: (isTouched || (anim >= 0.99 && percentage.round() >= 6))
+        badgeWidget: cat.id == otherSliceId
+            ? (anim >= 0.99
+                ? OtherSliceLabel(
+                    text: cat.name,
+                    color: color,
+                    onTap: () => _openTransactions(cat.ids),
+                  )
+                : null)
+            : (isTouched || (anim >= 0.99 && percentage.round() >= 6))
             ? _buildBadge(cat.icon, color, large: isTouched)
             : null,
         badgePositionPercentageOffset: 1.35,

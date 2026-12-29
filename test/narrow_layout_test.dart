@@ -36,7 +36,6 @@ void main() {
       daysElapsed: 17,
       periodDays: 31,
       currencySymbol: symbol,
-      transactionCount: 3,
     );
   }
 

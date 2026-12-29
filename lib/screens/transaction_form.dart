@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -32,6 +33,8 @@ import '../db/receipt_db_helper.dart';
 import '../widgets/category_editor_sheet.dart';
 import 'receipt_scan_screen.dart';
 import 'receipt_viewer_screen.dart';
+import '../utilities/responsive.dart';
+import '../widgets/calculator_field.dart';
 
 /// Cashew-style loan marker: a transaction can be flagged as money lent
 /// (someone owes me) or borrowed (I owe someone), which also creates an
@@ -49,7 +52,11 @@ class TransactionForm extends StatefulWidget {
   /// flash an empty "Add Transaction" while it expands open. pushNamed
   /// callers pass the id as the route argument instead.
   final Transaction? transaction;
-  const TransactionForm({super.key, this.template, this.transaction});
+
+  /// Day a new transaction starts on; today when null.
+  final DateTime? date;
+  const TransactionForm(
+      {super.key, this.template, this.transaction, this.date});
 
   @override
   TransactionFormState createState() => TransactionFormState();
@@ -109,6 +116,10 @@ class TransactionFormState extends State<TransactionForm> {
         Provider.of<CategoryProvider>(context, listen: false);
     final accountProvider =
         Provider.of<AccountProvider>(context, listen: false);
+
+    if (widget.date != null) {
+      _selectedDate = UtilityFunction.withTimeOf(widget.date!, DateTime.now());
+    }
 
     final initial = widget.transaction;
     if (initial != null) {
@@ -309,7 +320,7 @@ class TransactionFormState extends State<TransactionForm> {
     setState(() {
       _amountExpression = _formatAmountForDisplay(draft.amount);
       _titleController.text = draft.title;
-      _selectedDate = draft.date;
+      _selectedDate = UtilityFunction.withTimeOf(draft.date, DateTime.now());
       final categoryId = draft.categoryId;
       if (categoryId != null && categoryMap[categoryId]?.isExpense == _isExpense) {
         selectedCategory = categoryId;
@@ -425,7 +436,8 @@ class TransactionFormState extends State<TransactionForm> {
               _formatAmountForDisplay(result['amount'] as double);
         }
         if (result['date'] != null) {
-          _selectedDate = result['date'] as DateTime;
+          _selectedDate = UtilityFunction.withTimeOf(
+              result['date'] as DateTime, _selectedDate);
         }
       });
     }
@@ -627,6 +639,10 @@ class TransactionFormState extends State<TransactionForm> {
     });
   }
 
+  /// What the big button does: "=" while a sum is pending, else save.
+  void _evaluateOrSave(BuildContext context) =>
+      _hasOperator ? _onEvaluate() : _saveData(context);
+
   // ==================== Pickers ====================
 
   Future<void> _selectDate(BuildContext context) async {
@@ -636,10 +652,29 @@ class TransactionFormState extends State<TransactionForm> {
       firstDate: DateTime(2015, 8),
       lastDate: DateTime(2101),
     );
-    if (picked != null && picked != _selectedDate) {
+    if (picked != null) {
       HapticFeedback.selectionClick();
       setState(() {
-        _selectedDate = picked;
+        _selectedDate = UtilityFunction.withTimeOf(picked, _selectedDate);
+      });
+    }
+  }
+
+  Future<void> _selectTime(BuildContext context) async {
+    final use24Hour = context.read<SettingsProvider>().use24HourFormat;
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(_selectedDate),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: use24Hour),
+        child: child!,
+      ),
+    );
+    if (picked != null) {
+      HapticFeedback.selectionClick();
+      setState(() {
+        _selectedDate = DateTime(_selectedDate.year, _selectedDate.month,
+            _selectedDate.day, picked.hour, picked.minute);
       });
     }
   }
@@ -1671,7 +1706,7 @@ class TransactionFormState extends State<TransactionForm> {
                 ),
             ],
           ),
-          body: SafeArea(
+          body: context.constrainedContent(SafeArea(
             child: GestureDetector(
               behavior: HitTestBehavior.translucent,
               onTap: () => FocusScope.of(context).unfocus(),
@@ -1713,7 +1748,9 @@ class TransactionFormState extends State<TransactionForm> {
                                       ),
                                       const SizedBox(height: 8),
                                       Row(children: [
-                                        Expanded(child: _buildDateChip())
+                                        Expanded(child: _buildDateChip()),
+                                        const SizedBox(width: 8),
+                                        Expanded(child: _buildTimeChip()),
                                       ]),
                                       const SizedBox(height: 8),
                                       // Wrap rather than Row: the labelled chips fit one line
@@ -1756,14 +1793,17 @@ class TransactionFormState extends State<TransactionForm> {
                                                 label: 'Loans & repayments',
                                                 onTap: _showLoanOptions,
                                               ),
-                                            _buildIconChip(
-                                              icon: _receiptImagePath != null
-                                                  ? Icons.receipt_long
-                                                  : Icons.receipt_long_outlined,
-                                              active: _receiptImagePath != null,
-                                              label: 'Receipt',
-                                              onTap: _showReceiptOptions,
-                                            ),
+                                            // Photos and text recognition
+                                            // need the phone's file system.
+                                            if (!kIsWeb)
+                                              _buildIconChip(
+                                                icon: _receiptImagePath != null
+                                                    ? Icons.receipt_long
+                                                    : Icons.receipt_long_outlined,
+                                                active: _receiptImagePath != null,
+                                                label: 'Receipt',
+                                                onTap: _showReceiptOptions,
+                                              ),
                                           ],
                                         ),
                                       ),
@@ -1793,7 +1833,7 @@ class TransactionFormState extends State<TransactionForm> {
                         borderRadius: const BorderRadius.vertical(
                             top: Radius.circular(24)),
                       ),
-                      child: Column(
+                      child: KeypadKeyboard(onKey: _onKeyTap, onBackspace: _onBackspace, onEnter: () => _isSaving ? null : _evaluateOrSave(context), child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           _buildKeyRow(const ['7', '8', '9', '÷']),
@@ -1807,13 +1847,7 @@ class TransactionFormState extends State<TransactionForm> {
                             child: ElevatedButton(
                               onPressed: _isSaving
                                   ? null
-                                  : () {
-                                      if (_hasOperator) {
-                                        _onEvaluate();
-                                      } else {
-                                        _saveData(context);
-                                      }
-                                    },
+                                  : () => _evaluateOrSave(context),
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: colorScheme.primary,
                                 foregroundColor: colorScheme.onPrimary,
@@ -1850,13 +1884,13 @@ class TransactionFormState extends State<TransactionForm> {
                             ),
                           ),
                         ],
-                      ),
+                      )),
                     ),
                   ],
                 ],
               ),
             ),
-          ),
+          )),
         ));
   }
 
@@ -2161,6 +2195,19 @@ class TransactionFormState extends State<TransactionForm> {
         color: Theme.of(context).colorScheme.primary,
       ),
       label: label,
+    );
+  }
+
+  Widget _buildTimeChip() {
+    return _pickerChip(
+      onTap: () => _selectTime(context),
+      leading: Icon(
+        Icons.schedule_rounded,
+        size: 18,
+        color: Theme.of(context).colorScheme.primary,
+      ),
+      label: UtilityFunction.formatTime(_selectedDate,
+          use24Hour: context.watch<SettingsProvider>().use24HourFormat),
     );
   }
 

@@ -80,24 +80,18 @@ class TransactionProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Re-reads which loaded rows are loans after the Debt Tracker links or
-  /// unlinks one, then refreshes every total built from them.
-  Future<void> refreshLoanFlags() async {
-    await _dbHelper.markLoans(_transactions);
-    final compared = _cachedPreviousMonth;
-    if (compared != null) {
-      _cachedPreviousMonth = null;
-      await loadPreviousMonthExpenses(
-          DateTime(compared.year, compared.month + 1));
-    }
-    await reapplyRates();
-  }
-
   // Previous month comparison
   double _previousMonthExpenses = 0.0;
-  DateTime? _cachedPreviousMonth;
 
   double get previousMonthExpenses => _previousMonthExpenses;
+
+  Future<void> Function()? _lastLoad;
+
+  /// Re-runs the last load, e.g. after cloud sync brought in changes.
+  Future<void> reload() async {
+    await _lastLoad?.call();
+    await loadUpcomingTransactions();
+  }
 
   Future<void> loadTransactionsFromDB({
     bool? isExpense,
@@ -108,6 +102,13 @@ class TransactionProvider extends ChangeNotifier {
     DateTime? totalsStartDate,
     DateTime? totalsEndDate,
   }) async {
+    _lastLoad = () => loadTransactionsFromDB(
+          isExpense: isExpense,
+          startDate: startDate,
+          endDate: endDate,
+          totalsStartDate: totalsStartDate,
+          totalsEndDate: totalsEndDate,
+        );
     List<Transaction> transactionsFromDB =
         await _dbHelper.getTransactionsByType(
       isExpense: isExpense,
@@ -277,7 +278,6 @@ class TransactionProvider extends ChangeNotifier {
 
     int index = _transactions.indexWhere((t) => t.id == transaction.id);
     if (index != -1) {
-      transaction.isLoan = existingTransaction?.isLoan ?? false;
       _transactions[index] = transaction;
     }
 
@@ -428,11 +428,11 @@ class TransactionProvider extends ChangeNotifier {
 
     // Update local state
     final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
+    final tomorrow = DateTime(now.year, now.month, now.day + 1);
     _transactions.removeWhere((t) =>
         t.isRecurring &&
         (t.recurrenceId ?? t.id) == recurrenceId &&
-        t.date.isAfter(today));
+        !t.date.isBefore(tomorrow));
     for (final item in _transactions) {
       if (item.isRecurring && (item.recurrenceId ?? item.id) == recurrenceId) {
         item.isRecurring = false;
@@ -448,6 +448,12 @@ class TransactionProvider extends ChangeNotifier {
     BillReminderScheduler().reschedule();
   }
 
+  /// Whether [date] falls on any day from [start] to [end], both included,
+  /// whatever its time of day.
+  static bool _inDays(DateTime date, DateTime start, DateTime end) =>
+      !date.isBefore(DateTime(start.year, start.month, start.day)) &&
+      date.isBefore(DateTime(end.year, end.month, end.day + 1));
+
   void _updateTotalsForMonth(DateTime startDate, DateTime endDate) {
     _lastTotalsStart = startDate;
     _lastTotalsEnd = endDate;
@@ -455,18 +461,14 @@ class TransactionProvider extends ChangeNotifier {
         .where((transaction) =>
             transaction.isExpense &&
             !transaction.excludedFromTotals &&
-            transaction.date
-                .isAfter(startDate.subtract(const Duration(days: 1))) &&
-            transaction.date.isBefore(endDate.add(const Duration(days: 1))))
+            _inDays(transaction.date, startDate, endDate))
         .fold(0.0, (sum, transaction) => sum + baseAmount(transaction));
 
     totalIncome = _transactions
         .where((transaction) =>
             !transaction.isExpense &&
             !transaction.excludedFromTotals &&
-            transaction.date
-                .isAfter(startDate.subtract(const Duration(days: 1))) &&
-            transaction.date.isBefore(endDate.add(const Duration(days: 1))))
+            _inDays(transaction.date, startDate, endDate))
         .fold(0.0, (sum, transaction) => sum + baseAmount(transaction));
   }
 
@@ -580,29 +582,15 @@ class TransactionProvider extends ChangeNotifier {
             transaction.categoryId == categoryId &&
             transaction.isExpense &&
             !transaction.excludedFromTotals &&
-            transaction.date
-                .isAfter(startDate.subtract(const Duration(days: 1))) &&
-            transaction.date.isBefore(endDate.add(const Duration(days: 1))))
+            _inDays(transaction.date, startDate, endDate))
         .fold(0.0, (sum, transaction) => sum + baseAmount(transaction));
   }
 
-  /// Get transaction count for a specific category within a date range
-  int getCategoryTransactionCount(
-      int categoryId, DateTime startDate, DateTime endDate) {
-    return _transactions
-        .where((transaction) =>
-            transaction.categoryId == categoryId &&
-            transaction.isExpense &&
-            !transaction.excludedFromTotals &&
-            transaction.date
-                .isAfter(startDate.subtract(const Duration(days: 1))) &&
-            transaction.date.isBefore(endDate.add(const Duration(days: 1))))
-        .length;
-  }
-
-  Future<void> checkAndGenerateRecurringTransactions() async {
+  /// Returns whether any entry was added.
+  Future<bool> checkAndGenerateRecurringTransactions() async {
     final recurringTransactions = await _dbHelper.getRecurringTransactions();
-    if (recurringTransactions.isEmpty) return;
+    if (recurringTransactions.isEmpty) return false;
+    var added = false;
 
     final now = DateTime.now();
     final nextMonth = DateTime(now.year, now.month + 1, 1);
@@ -626,13 +614,13 @@ class TransactionProvider extends ChangeNotifier {
 
       if (isPreviousMonth) {
         // For previous month transactions: generate current + next month
-        await _generateRecurringInstance(
+        added |= await _generateRecurringInstance(
           originalTransaction,
           now.year,
           now.month,
           existingRecurrenceIds: existingCurrentMonth,
         );
-        await _generateRecurringInstance(
+        added |= await _generateRecurringInstance(
           originalTransaction,
           nextMonth.year,
           nextMonth.month,
@@ -641,7 +629,7 @@ class TransactionProvider extends ChangeNotifier {
       } else if (isCurrentMonth) {
         // For current month transactions: only generate next month
         // (current month instance already exists as the original)
-        await _generateRecurringInstance(
+        added |= await _generateRecurringInstance(
           originalTransaction,
           nextMonth.year,
           nextMonth.month,
@@ -651,6 +639,7 @@ class TransactionProvider extends ChangeNotifier {
     }
 
     debugPrint('✅ checkAndGenerateRecurringTransactions: Completed');
+    return added;
   }
 
   /// Recurrence ids that already have an instance in the given month.
@@ -669,7 +658,7 @@ class TransactionProvider extends ChangeNotifier {
   /// month. Inserts directly into the DB — callers are responsible for
   /// reloading state afterwards, so generating N instances doesn't trigger N
   /// full recomputes and UI rebuilds.
-  Future<void> _generateRecurringInstance(
+  Future<bool> _generateRecurringInstance(
     Transaction originalTransaction,
     int targetYear,
     int targetMonth, {
@@ -681,7 +670,8 @@ class TransactionProvider extends ChangeNotifier {
     int lastDayOfMonth = DateTime(targetYear, targetMonth + 1, 0).day;
     int actualDay = targetDay > lastDayOfMonth ? lastDayOfMonth : targetDay;
 
-    DateTime targetDate = DateTime(targetYear, targetMonth, actualDay);
+    DateTime targetDate = DateTime(targetYear, targetMonth, actualDay,
+        originalTransaction.date.hour, originalTransaction.date.minute);
     final recurrenceId =
         originalTransaction.recurrenceId ?? originalTransaction.id;
 
@@ -689,18 +679,20 @@ class TransactionProvider extends ChangeNotifier {
     final existing = existingRecurrenceIds ??
         await _recurrenceIdsForMonth(targetYear, targetMonth);
 
-    if (existing.contains(recurrenceId)) return;
+    if (existing.contains(recurrenceId)) return false;
 
     // Never resurrect an instance the user deliberately deleted.
     if (await _dbHelper.isRecurringSkipped(
         recurrenceId, targetYear, targetMonth)) {
-      return;
+      return false;
     }
     existing.add(recurrenceId);
 
     // Clone and Create
+    // Same id on every device, so phone and web generating this month's
+    // instance offline sync into one row instead of a duplicate.
     Transaction newTransaction = Transaction.createNew(
-      id: newId(),
+      id: '$recurrenceId-$targetYear-$targetMonth',
       title: originalTransaction.title,
       amount: originalTransaction.amount,
       categoryId: originalTransaction.categoryId,
@@ -712,26 +704,27 @@ class TransactionProvider extends ChangeNotifier {
     );
 
     await _dbHelper.insertTransaction(newTransaction);
+    return true;
   }
 
-  /// Fetch previous month's total expenses for comparison
-  /// Uses caching to avoid redundant DB queries
-  Future<void> loadPreviousMonthExpenses(DateTime currentMonth) async {
+  /// Previous month's expenses for comparison. The month in progress is
+  /// compared with the same days, or its first weeks always look thrifty.
+  Future<void> loadPreviousMonthExpenses(DateTime currentMonth,
+      {bool notify = true}) async {
     final prevMonth = DateTime(
       currentMonth.month == 1 ? currentMonth.year - 1 : currentMonth.year,
       currentMonth.month == 1 ? 12 : currentMonth.month - 1,
       1,
     );
 
-    // Check cache to avoid redundant queries
-    if (_cachedPreviousMonth != null &&
-        _cachedPreviousMonth!.year == prevMonth.year &&
-        _cachedPreviousMonth!.month == prevMonth.month) {
-      return; // Already cached
-    }
-
     final startDate = DateTime(prevMonth.year, prevMonth.month, 1);
-    final endDate = DateTime(prevMonth.year, prevMonth.month + 1, 0);
+    final now = DateTime.now();
+    var endDate = DateTime(prevMonth.year, prevMonth.month + 1, 0);
+    if (currentMonth.year == now.year &&
+        currentMonth.month == now.month &&
+        now.day < endDate.day) {
+      endDate = DateTime(prevMonth.year, prevMonth.month, now.day);
+    }
 
     final transactions = await _dbHelper.getTransactionsByType(
       startDate: startDate,
@@ -742,31 +735,68 @@ class TransactionProvider extends ChangeNotifier {
         .where((t) => t.isExpense && !t.excludedFromTotals)
         .fold(0.0, (sum, t) => sum + baseAmount(t));
 
-    _cachedPreviousMonth = prevMonth;
-    notifyListeners();
+    if (notify) notifyListeners();
   }
 
-  Future<double> getExpenseTotalForRange({
+  /// A period's expenses to date, counted the way [transactions] is, without
+  /// replacing the shared list.
+  Future<List<Transaction>> getExpensesForRange({
     required DateTime startDate,
     required DateTime endDate,
-  }) {
-    return _dbHelper.getTotalExpensesByPeriod(
+  }) async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day, 23, 59, 59);
+    final rows = await _dbHelper.getTransactionsByType(
+      isExpense: true,
       startDate: startDate,
       endDate: endDate,
     );
+    return rows
+        .where((t) => !t.excludedFromTotals && !t.date.isAfter(today))
+        .toList();
   }
 
-  /// Group transactions by day for calendar view
+  /// Entries dated after today in the month last asked for. Kept apart from
+  /// [transactions], whose totals only count what has happened.
+  List<Transaction> _scheduled = [];
+  DateTime? _scheduledMonth;
+
+  Future<void> loadScheduledTransactions(DateTime month) async {
+    final wanted = _scheduledMonth = DateTime(month.year, month.month);
+    final now = DateTime.now();
+    final tomorrow = DateTime(now.year, now.month, now.day + 1);
+    final lastDay = DateTime(month.year, month.month + 1, 0);
+    if (lastDay.isBefore(tomorrow)) {
+      _scheduled = [];
+      return;
+    }
+    final rows = await _dbHelper.getTransactionsByType(
+      startDate: wanted.isAfter(tomorrow) ? wanted : tomorrow,
+      endDate: lastDay,
+    );
+    if (_scheduledMonth != wanted) return; // moved on to another month
+    _scheduled = rows;
+    notifyListeners();
+  }
+
+  /// [transactions] plus the scheduled entries. One just added is in both.
+  List<Transaction> get transactionsWithScheduled {
+    final loaded = {for (final t in _transactions) t.id};
+    return [
+      ..._transactions,
+      ..._scheduled.where((t) => !loaded.contains(t.id)),
+    ];
+  }
+
+  /// Group transactions by day for calendar view, scheduled ones included
   Map<DateTime, List<Transaction>> getTransactionsByDay(DateTime month) {
     final startDate = DateTime(month.year, month.month, 1);
     final endDate = DateTime(month.year, month.month + 1, 0);
 
     Map<DateTime, List<Transaction>> grouped = {};
 
-    for (var transaction in _transactions) {
-      if (transaction.date
-              .isAfter(startDate.subtract(const Duration(days: 1))) &&
-          transaction.date.isBefore(endDate.add(const Duration(days: 1)))) {
+    for (var transaction in transactionsWithScheduled) {
+      if (_inDays(transaction.date, startDate, endDate)) {
         final day = DateTime(
           transaction.date.year,
           transaction.date.month,
@@ -783,31 +813,15 @@ class TransactionProvider extends ChangeNotifier {
     return grouped;
   }
 
-  /// Get total expenses for a specific day
-  double getDayExpenses(DateTime day) {
-    return _transactions
-        .where((t) =>
-            t.isExpense &&
-            !t.excludedFromTotals &&
-            t.date.year == day.year &&
-            t.date.month == day.month &&
-            t.date.day == day.day)
-        .fold(0.0, (sum, t) => sum + baseAmount(t));
-  }
-
   /// Twelve months starting at [startMonth] in [year], converted to the base
   /// currency and excluding transfers. January remains the default.
   Future<List<double>> monthlyExpenseTotals(int year,
       {int startMonth = 1}) async {
     final period = FinancialYear(year, startMonth: startMonth);
-    final txns = await _dbHelper.getTransactionsByType(
-      isExpense: true,
-      startDate: period.start,
-      endDate: period.end,
-    );
+    final txns = await getExpensesForRange(
+        startDate: period.start, endDate: period.end);
     final totals = List<double>.filled(12, 0.0);
     for (final t in txns) {
-      if (t.excludedFromTotals) continue;
       totals[period.indexOf(t.date)] += baseAmount(t);
     }
     return totals;
@@ -827,7 +841,7 @@ class TransactionProvider extends ChangeNotifier {
 
   /// Get transactions for a specific day
   List<Transaction> getTransactionsForDay(DateTime day) {
-    return _transactions
+    return transactionsWithScheduled
         .where((t) =>
             t.date.year == day.year &&
             t.date.month == day.month &&

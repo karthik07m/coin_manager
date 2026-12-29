@@ -23,6 +23,21 @@ void main() {
     expect(await themeFor({'isFirstLaunch': false}), ThemeMode.dark);
   });
 
+  test('finishing setup does not flip the next launch to dark', () async {
+    SharedPreferences.setMockInitialValues({'enableNotifications': false});
+    final settings = SettingsProvider();
+    await settings.ready;
+    await settings.completeOnboarding(
+        income: 0,
+        budget: 0,
+        budgetRule: 'x',
+        recurIncome: false,
+        recurBudget: true);
+    final relaunched = SettingsProvider();
+    await relaunched.ready;
+    expect(relaunched.themeMode, ThemeMode.system);
+  });
+
   test('the old dark-mode switch set to off stays light', () async {
     expect(await themeFor({'isFirstLaunch': false, 'isDark': false}),
         ThemeMode.light);

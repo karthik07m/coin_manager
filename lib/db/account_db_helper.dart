@@ -1,3 +1,4 @@
+import '../utilities/id_generator.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
@@ -109,7 +110,7 @@ class AccountDBHelper {
   Future<int> insertAccount(Account account) async {
     await _detectBalanceColumn(); // Ensure we have the right column name
     final db = await database;
-    return await db.insert(tableName, _accountMapForDb(account));
+    return await db.insert(tableName, withNewIntId(_accountMapForDb(account)));
   }
 
   // Update an account

@@ -53,7 +53,8 @@ void main() {
     final defaultId = before.first.id!;
     expect(before.any((a) => a.name == 'Amex Gold'), isFalse);
 
-    final result = await ImportService().importTransactionsCsv(csv.path);
+    final result = await ImportService().importTransactionsCsv(
+        File(csv.path).readAsBytesSync());
     expect(result.errors, isEmpty);
     expect(result.imported, 3);
 

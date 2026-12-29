@@ -18,6 +18,8 @@ class AiAssistantService {
         'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZycGdhYXBrYW5peGJxdXJ4cXd1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIyNTc0MjUsImV4cCI6MjA5NzgzMzQyNX0.Fe7c8FlF7gmzrQ3X-18XfMl9pGJDWPxXIu25w0n8MiU',
   );
 
+  static const anonKey = _anonKey;
+
   final http.Client _client;
 
   /// AI requests left in this month's allowance, as of the last cloud call.

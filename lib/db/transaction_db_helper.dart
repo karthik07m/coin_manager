@@ -1,12 +1,10 @@
+import '../utilities/db_dir.dart';
 import 'package:flutter/foundation.dart';
 import 'dart:async';
-import 'dart:io';
 import 'package:path/path.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 import '../models/transaction.dart' as trans_model;
 import 'account_db_helper.dart';
-import 'debt_db_helper.dart';
 
 class TransactionDBHelper {
   static final TransactionDBHelper _instance = TransactionDBHelper._internal();
@@ -61,8 +59,7 @@ class TransactionDBHelper {
   }
 
   Future<Database> _initDB() async {
-    Directory documentsDirectory = await getApplicationDocumentsDirectory();
-    String path = join(documentsDirectory.path, 'transactions.db');
+    String path = join(await dbDir(), 'transactions.db');
     return await openDatabase(
       path,
       version: 12,
@@ -367,29 +364,14 @@ class TransactionDBHelper {
     }
   }
 
-  /// Marks the rows the Debt Tracker booked as loans or repayments.
-  Future<List<trans_model.Transaction>> markLoans(
-      List<trans_model.Transaction> rows) async {
-    var ids = const <String>{};
-    try {
-      ids = await DebtDBHelper().getLinkedTransactionIds();
-    } catch (e) {
-      debugPrint('Loan links unavailable: $e');
-    }
-    for (final t in rows) {
-      t.isLoan = ids.contains(t.id);
-    }
-    return rows;
-  }
-
   Future<List<trans_model.Transaction>> getTransactions() async {
     var dbClient = await database;
     try {
       final List<Map<String, dynamic>> transactions =
           await dbClient.query(tableName, orderBy: '$columnDate DESC');
-      return markLoans(transactions
+      return transactions
           .map((map) => trans_model.Transaction.fromMap(map))
-          .toList());
+          .toList();
     } catch (e) {
       debugPrint('TransactionDB error: $e');
       return [];
@@ -405,9 +387,7 @@ class TransactionDBHelper {
         whereArgs: [id],
       );
       if (maps.isNotEmpty) {
-        return (await markLoans(
-                [trans_model.Transaction.fromMap(maps.first)]))
-            .single;
+        return trans_model.Transaction.fromMap(maps.first);
       }
     } catch (e) {
       debugPrint('TransactionDB error: $e');
@@ -493,7 +473,7 @@ class TransactionDBHelper {
 
     try {
       final now = DateTime.now();
-      final today = DateTime(now.year, now.month, now.day);
+      final tomorrow = DateTime(now.year, now.month, now.day + 1);
 
       return await dbClient.transaction((txn) async {
         int affected = 0;
@@ -502,11 +482,11 @@ class TransactionDBHelper {
           tableName,
           where: '''
             $columnIsRecurring = 1
-            AND ($columnDate > ? ${deleteTransactionId == null ? '' : 'OR $columnId = ?'})
+            AND ($columnDate >= ? ${deleteTransactionId == null ? '' : 'OR $columnId = ?'})
             AND ${_recurringSeriesWhereClause()}
           ''',
           whereArgs: [
-            today.toIso8601String(),
+            tomorrow.toIso8601String(),
             if (deleteTransactionId != null) deleteTransactionId,
             ..._recurringSeriesWhereArgs(transaction, recurrenceId),
           ],
@@ -544,19 +524,19 @@ class TransactionDBHelper {
     var dbClient = await database;
     try {
       final now = DateTime.now();
-      final today = DateTime(now.year, now.month, now.day);
+      final tomorrow = DateTime(now.year, now.month, now.day + 1);
       final recurrenceId = transaction.recurrenceId ?? transaction.id;
 
       return await dbClient.delete(
         tableName,
         where: '''
             $columnIsRecurring = 1
-            AND $columnDate > ?
+            AND $columnDate >= ?
             ${excludeId == null ? '' : 'AND $columnId != ?'}
             AND ${_recurringSeriesWhereClause()}
             ''',
         whereArgs: [
-          today.toIso8601String(),
+          tomorrow.toIso8601String(),
           if (excludeId != null) excludeId,
           ..._recurringSeriesWhereArgs(transaction, recurrenceId),
         ],
@@ -652,9 +632,13 @@ class TransactionDBHelper {
 
       // Handle date range filter
       if (startDate != null && endDate != null) {
-        whereClauses.add('$columnDate >= ? AND $columnDate <= ?');
-        whereArgs
-            .addAll([startDate.toIso8601String(), endDate.toIso8601String()]);
+        // Through the end of [endDate]'s day: callers pass the last day at
+        // midnight, which would drop anything entered later that day.
+        final endExclusive =
+            DateTime(endDate.year, endDate.month, endDate.day + 1);
+        whereClauses.add('$columnDate >= ? AND $columnDate < ?');
+        whereArgs.addAll(
+            [startDate.toIso8601String(), endExclusive.toIso8601String()]);
       }
 
       // Combine where clauses
@@ -668,9 +652,31 @@ class TransactionDBHelper {
         orderBy: '$columnDate DESC',
       );
 
-      return markLoans(transactions
+      return transactions
           .map((map) => trans_model.Transaction.fromMap(map))
-          .toList());
+          .toList();
+    } catch (e) {
+      debugPrint('TransactionDB error: $e');
+      return [];
+    }
+  }
+
+  /// The newest [limit] transactions dated before [before], whatever month
+  /// they fall in. Entries at the same time list the last one added first.
+  Future<List<trans_model.Transaction>> getLatestTransactions({
+    required DateTime before,
+    required int limit,
+  }) async {
+    final dbClient = await database;
+    try {
+      final rows = await dbClient.query(
+        tableName,
+        where: '$columnDate < ?',
+        whereArgs: [before.toIso8601String()],
+        orderBy: '$columnDate DESC, $columnCreatedOn DESC',
+        limit: limit,
+      );
+      return rows.map(trans_model.Transaction.fromMap).toList();
     } catch (e) {
       debugPrint('TransactionDB error: $e');
       return [];

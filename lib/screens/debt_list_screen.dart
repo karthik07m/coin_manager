@@ -10,6 +10,7 @@ import '../utilities/functions.dart';
 import '../utilities/theme_helper.dart';
 import 'debt_form_screen.dart';
 import 'debt_detail_screen.dart';
+import '../utilities/responsive.dart';
 
 class DebtListScreen extends StatefulWidget {
   static const String routeName = '/debts';
@@ -99,7 +100,7 @@ class _DebtListScreenState extends State<DebtListScreen>
           ),
         ),
       ),
-      body: Consumer2<DebtProvider, SettingsProvider>(
+      body: context.constrainedContent(Consumer2<DebtProvider, SettingsProvider>(
         builder: (context, debtProvider, settingsProvider, child) {
           final currencySymbol = settingsProvider.currencySymbol;
           return TabBarView(
@@ -111,7 +112,7 @@ class _DebtListScreenState extends State<DebtListScreen>
             ],
           );
         },
-      ),
+      )),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () async {
           await Navigator.push(
@@ -149,9 +150,9 @@ class _DebtListScreenState extends State<DebtListScreen>
       child: ListView(
         scrollDirection: Axis.horizontal,
         children: [
-          _buildStatusChip('All', null, context.appAccent),
+          _buildStatusChip('All', null, context.appAccentText),
           const SizedBox(width: 8),
-          _buildStatusChip('Active', DebtStatus.active, context.appAccent),
+          _buildStatusChip('Active', DebtStatus.active, context.appAccentText),
           const SizedBox(width: 8),
           _buildStatusChip('Overdue', DebtStatus.overdue, AppColors.negative),
           const SizedBox(width: 8),
@@ -245,7 +246,7 @@ class _DebtListScreenState extends State<DebtListScreen>
     } else if (progress >= 80) {
       statusColor = AppColors.warning;
     } else {
-      statusColor = context.appAccent;
+      statusColor = context.appAccentText;
     }
 
     final isPastDue = debt.dueDate != null &&
@@ -341,7 +342,7 @@ class _DebtListScreenState extends State<DebtListScreen>
                                   style: AppTextStyles.caption.copyWith(
                                     fontSize: 10,
                                     fontWeight: FontWeight.bold,
-                                    color: context.appAccent,
+                                    color: context.appAccentText,
                                   ),
                                 ),
                               ],

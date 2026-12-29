@@ -1,3 +1,5 @@
+import 'dart:math' show max;
+
 import 'package:flutter/foundation.dart';
 import '../db/debt_db_helper.dart';
 import '../models/activity_log.dart';
@@ -24,13 +26,8 @@ class DebtProvider with ChangeNotifier {
   /// The debt a transaction was booked for, or null for a plain transaction.
   DebtLink? linkFor(String transactionId) => _links[transactionId];
 
-  /// Fired when a transaction becomes, or stops being, a loan or repayment.
-  /// Wired to TransactionProvider.refreshLoanFlags() in main.
-  Future<void> Function()? onLinksChanged;
-
   Future<void> _refreshLinks() async {
     final rows = await _dbHelper.getTransactionLinks();
-    final previous = _links.keys.toSet();
     _links = {
       for (final row in rows)
         row['transaction_id'] as String: DebtLink(
@@ -42,7 +39,6 @@ class DebtProvider with ChangeNotifier {
           ),
         ),
     };
-    if (!setEquals(previous, _links.keys.toSet())) await onLinksChanged?.call();
   }
 
   static String _linkLabel(
@@ -88,6 +84,25 @@ class DebtProvider with ChangeNotifier {
   }
 
   double get netPosition => totalReceivables - totalLiabilities;
+
+  /// [netPosition] as it stood at [cutoff], for the net worth trend. A debt
+  /// counts from its first payment or the day it was added, whichever is
+  /// earlier: an old loan is often entered long after it began.
+  Future<double> netPositionAt(DateTime cutoff) async {
+    var total = 0.0;
+    for (final debt in _debts) {
+      final payments = await _dbHelper.getPaymentsByDebtId(debt.id)
+        ..sort((a, b) => a.paymentDate.compareTo(b.paymentDate));
+      final began = payments.isNotEmpty &&
+              payments.first.paymentDate.isBefore(debt.createdOn)
+          ? payments.first.paymentDate
+          : debt.createdOn;
+      if (began.isAfter(cutoff)) continue;
+      final remaining = max(0.0, debt.remainingAt(cutoff, payments));
+      total += debt.isLiability ? -remaining : remaining;
+    }
+    return total;
+  }
 
   /// Every unpaid debt; an overdue one is still owed.
   int get activeDebtCount => _debts.length - paidDebts.length;

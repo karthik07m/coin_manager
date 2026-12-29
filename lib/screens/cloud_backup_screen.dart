@@ -132,7 +132,7 @@ class _CloudBackupScreenState extends State<CloudBackupScreen> {
             onPressed: () => Navigator.pop(ctx, true),
             child: Text('Restore',
                 style: AppTextStyles.bodyMedium
-                    .copyWith(color: context.appAccent)),
+                    .copyWith(color: context.appAccentText)),
           ),
         ],
       ),
@@ -156,7 +156,7 @@ class _CloudBackupScreenState extends State<CloudBackupScreen> {
                 onPressed: () => Navigator.pop(ctx),
                 child: Text('OK',
                     style: AppTextStyles.bodyMedium
-                        .copyWith(color: context.appAccent)),
+                        .copyWith(color: context.appAccentText)),
               ),
             ],
           ),

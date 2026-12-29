@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:provider/provider.dart';
 import '../providers/account_provider.dart';
+import '../providers/debt_provider.dart';
 import '../providers/settings_provider.dart';
 import '../utilities/constants.dart';
 import '../utilities/theme_helper.dart';
@@ -19,7 +20,8 @@ class NetWorthTrendChart extends StatefulWidget {
 }
 
 class _NetWorthTrendChartState extends State<NetWorthTrendChart> {
-  List<NetWorthPoint> _points = [];
+  /// Net worth at the end of each month, loans included.
+  List<({DateTime month, double netWorth})> _points = [];
   bool _loading = true;
 
   @override
@@ -30,10 +32,24 @@ class _NetWorthTrendChartState extends State<NetWorthTrendChart> {
 
   Future<void> _load() async {
     final ap = context.read<AccountProvider>();
+    final debts = context.read<DebtProvider>();
     final base = context.read<SettingsProvider>().currencyCode;
     if (!ap.isLoaded) await ap.loadAccounts();
     await ap.loadRates(base);
-    final pts = await ap.netWorthTrend(months: widget.months);
+    final accounts = await ap.netWorthTrend(months: widget.months);
+    final pts = [
+      for (final p in accounts)
+        (
+          month: p.month,
+          netWorth: p.netWorth +
+              // The last point is today's, and must match the figure shown.
+              (p == accounts.last
+                  ? debts.netPosition
+                  : await debts.netPositionAt(
+                      DateTime(p.month.year, p.month.month + 1)
+                          .subtract(const Duration(milliseconds: 1)))),
+        ),
+    ];
     if (mounted) {
       setState(() {
         _points = pts;
@@ -211,7 +227,7 @@ class _NetWorthTrendChartState extends State<NetWorthTrendChart> {
                         child: Text(
                           _monthAbbr[_points[i].month.month - 1],
                           style: AppTextStyles.caption.copyWith(
-                            color: isLast ? context.appAccent : context.textSecondary,
+                            color: isLast ? context.appAccentText : context.textSecondary,
                             fontWeight: isLast ? FontWeight.bold : FontWeight.w500,
                             fontSize: 10,
                           ),

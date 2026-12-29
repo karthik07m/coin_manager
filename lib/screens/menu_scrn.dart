@@ -1,20 +1,21 @@
 import 'package:coin_manager/widgets/custom_nav_bar.dart'; // Import CustomNavBar
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'home_scrn.dart';
 import 'transaction_list.dart';
 import 'charts_screen.dart';
 import 'monthly_budget_screen.dart';
-import 'setting.dart';
 import 'ai_assistant_screen.dart';
 import 'transaction_form.dart';
 import 'package:provider/provider.dart';
+import '../widgets/tab_gate.dart';
 import '../providers/settings_provider.dart';
-import '../utilities/id_generator.dart';
 import '../providers/monthly_budget_provider.dart';
 import '../providers/transaction_provider.dart';
 import '../providers/account_provider.dart';
 import '../models/transaction.dart';
 import '../utilities/constants.dart';
+import '../utilities/responsive.dart';
 import '../utilities/theme_helper.dart';
 import '../utilities/budget_period.dart';
 import '../services/app_update_service.dart';
@@ -31,6 +32,7 @@ class BottomNavBarState extends State<MenuScrn>
     with SingleTickerProviderStateMixin {
   int _selectedIndex = 0;
   int _tabDirection = 1;
+  bool _showAdd = true;
   final ValueNotifier<int> _chartsActivationSignal = ValueNotifier<int>(0);
   late final AnimationController _tabAnimationController;
   late final Animation<double> _tabAnimation;
@@ -63,7 +65,6 @@ class BottomNavBarState extends State<MenuScrn>
         reserveBottomNavigationSpace: true,
         onOpenCharts: () => _onItemTapped(3),
       ),
-      const SettingsScreen(),
     ];
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadAndCheckRecurring();
@@ -96,7 +97,8 @@ class BottomNavBarState extends State<MenuScrn>
     // Roll the budget into the new month: carry last month's figures (total
     // and category split) forward so every month starts tracked, and only
     // fall back to the recurring amount when there's no earlier month yet.
-    if (settings.recurBudget) {
+    if (settings.recurBudget &&
+        !await monthlyBudgetProvider.isMonthDecided(currentMonth)) {
       final rolledFrom =
           await monthlyBudgetProvider.rollOverBudget(currentMonth);
 
@@ -114,19 +116,13 @@ class BottomNavBarState extends State<MenuScrn>
     // Check recurring income transaction
     final now = DateTime.now();
     final firstDayOfMonth = DateTime(now.year, now.month, 1);
-    final lastDayOfMonth = DateTime(now.year, now.month + 1, 0);
 
     // Check for generic recurring transactions (Subscriptions etc)
-    await transactionProvider.checkAndGenerateRecurringTransactions();
-
-    // Load upcoming transactions AFTER generating recurring instances
-    await transactionProvider.loadUpcomingTransactions();
-
-    // Load transactions for this month
-    await transactionProvider.loadTransactionsFromDB(
-      startDate: firstDayOfMonth,
-      endDate: lastDayOfMonth,
-    );
+    // Home has loaded the month already; only new entries need a second look.
+    if (await transactionProvider.checkAndGenerateRecurringTransactions()) {
+      await transactionProvider.reload();
+      await accountProvider.refreshBalances();
+    }
     if (!accountProvider.isLoaded) {
       await accountProvider.loadAccounts();
     }
@@ -142,7 +138,8 @@ class BottomNavBarState extends State<MenuScrn>
         settings.recurIncome &&
         settings.monthlyIncome > 0) {
       final incomeTransaction = Transaction.createNew(
-        id: newId(),
+        // Deterministic so two synced devices can't both add this month's.
+        id: 'auto-income-$autoIncomeKey',
         amount: settings.monthlyIncome,
         categoryId: defaultIncomeCat,
         accountId: accountProvider.defaultAccount?.id ?? 1,
@@ -181,16 +178,51 @@ class BottomNavBarState extends State<MenuScrn>
       if (index == 3) {
         _chartsActivationSignal.value++;
       }
+      if (index == 4) {
+        // The assistant answers about this month from the shared list, which
+        // may be holding whichever month another tab was showing.
+        final now = DateTime.now();
+        Provider.of<TransactionProvider>(context, listen: false)
+            .loadTransactionsFromDB(
+          startDate: DateTime(now.year, now.month, 1),
+          endDate: DateTime(now.year, now.month + 1, 0),
+        );
+      }
       _selectedIndex = index;
+      _showAdd = true;
     });
     _tabAnimationController.forward(from: 0);
+  }
+
+  /// The add button sat on top of amounts, so it steps aside while reading
+  /// down a list and returns on the way back up.
+  bool _onScroll(UserScrollNotification n) {
+    if (n.metrics.axis != Axis.vertical) return false;
+    final show = switch (n.direction) {
+      ScrollDirection.reverse => false,
+      ScrollDirection.forward => true,
+      ScrollDirection.idle => _showAdd,
+    };
+    if (show != _showAdd) setState(() => _showAdd = show);
+    return false;
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       extendBody: true,
-      body: Stack(
+      body: Row(children: [
+        if (context.isExpanded)
+          SafeArea(
+            right: false,
+            child: CustomNavBar.rail(
+              selectedIndex: _selectedIndex,
+              onItemSelected: _onItemTapped,
+            ),
+          ),
+        Expanded(child: NotificationListener<UserScrollNotification>(
+          onNotification: _onScroll,
+          child: Stack(
         children: [
           SafeArea(
             // IndexedStack keeps all screens alive and simply shows/hides them.
@@ -203,8 +235,11 @@ class BottomNavBarState extends State<MenuScrn>
                   _screens.length,
                   (index) => TickerMode(
                     enabled: index == _selectedIndex,
-                    child: RepaintBoundary(
-                      child: _screens[index],
+                    child: TabGate(
+                      active: index == _selectedIndex,
+                      child: RepaintBoundary(
+                        child: _screens[index],
+                      ),
                     ),
                   ),
                 ),
@@ -247,10 +282,10 @@ class BottomNavBarState extends State<MenuScrn>
             ),
           ),
         ],
-      ),
-      // AI (4) has its own input; Settings (5) has nothing to add and the
-      // button sat on top of its switches.
-      floatingActionButton: _selectedIndex == 4 || _selectedIndex == 5
+      ))),
+      ]),
+      // AI (4) has its own input.
+      floatingActionButton: _selectedIndex == 4 || !_showAdd
           ? null
           : FloatingActionButton(
               onPressed: () => Navigator.of(context).pushNamed(
@@ -266,10 +301,12 @@ class BottomNavBarState extends State<MenuScrn>
               child: const Icon(Icons.add_rounded, size: 28),
             ),
       floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
-      bottomNavigationBar: CustomNavBar(
-        selectedIndex: _selectedIndex,
-        onItemSelected: _onItemTapped,
-      ),
+      bottomNavigationBar: context.isExpanded
+          ? null
+          : CustomNavBar(
+              selectedIndex: _selectedIndex,
+              onItemSelected: _onItemTapped,
+            ),
     );
   }
 

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:excel/excel.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:intl/intl.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
@@ -108,14 +109,20 @@ class ExportService {
       accountMap: accountMap,
     );
 
-    final bytes = excel.encode();
+    final fileName =
+        'coinly_transactions_${DateFormat('yyyyMMdd_HHmmss').format(DateTime.now())}.xlsx';
+    // On the web, save() also downloads the file; elsewhere it only encodes.
+    final bytes = excel.save(fileName: fileName);
     if (bytes == null) {
       throw Exception('Failed to encode Excel workbook');
     }
 
+    if (kIsWeb) {
+      return ExportResult(
+          path: '', fileName: fileName, rowCount: transactions.length);
+    }
+
     final exportsDir = await _exportsDirectory();
-    final fileName =
-        'coinly_transactions_${DateFormat('yyyyMMdd_HHmmss').format(DateTime.now())}.xlsx';
     final file = File(path.join(exportsDir.path, fileName));
     await file.writeAsBytes(bytes, flush: true);
 

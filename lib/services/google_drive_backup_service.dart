@@ -32,12 +32,24 @@ class GoogleDriveBackupService {
 
   static const String _backupPrefix = 'coinly_backup_';
 
-  final GoogleSignIn _googleSignIn = GoogleSignIn(
-    scopes: <String>[drive.DriveApi.driveFileScope],
-    clientId: !kIsWeb && (defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.macOS)
-        ? '861917279081-b3dakauru5u21ecu9amu28tq65ah210h.apps.googleusercontent.com'
-        : null,
-  );
+  /// The app's own OAuth client. Android has none here: Google matches it by
+  /// package name and SHA-1. Cloud sync signs in with the same one.
+  static String? get appClientId => !kIsWeb &&
+          (defaultTargetPlatform == TargetPlatform.iOS ||
+              defaultTargetPlatform == TargetPlatform.macOS)
+      ? '861917279081-b3dakauru5u21ecu9amu28tq65ah210h.apps.googleusercontent.com'
+      : null;
+
+  GoogleSignIn _googleSignIn = _newClient();
+  static GoogleSignIn _newClient() => GoogleSignIn(
+        scopes: <String>[drive.DriveApi.driveFileScope],
+        clientId: appClientId,
+      );
+
+  /// The native plugin holds one setup for the whole app, and the last
+  /// client to start wins. Cloud sync calls this after using its own client,
+  /// so the next Drive call sets the Drive scope up again.
+  void resetClient() => _googleSignIn = _newClient();
 
   final BackupService _backupService = BackupService();
 

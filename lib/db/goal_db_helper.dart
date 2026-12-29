@@ -1,8 +1,8 @@
+import '../utilities/db_dir.dart';
+import '../utilities/id_generator.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
-import 'dart:io';
 import 'package:path/path.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 import '../models/goal.dart';
 import '../models/goal_contribution.dart';
@@ -43,8 +43,7 @@ class GoalDBHelper {
   }
 
   Future<Database> _initDB() async {
-    Directory documentsDirectory = await getApplicationDocumentsDirectory();
-    String path = join(documentsDirectory.path, 'goals.db');
+    String path = join(await dbDir(), 'goals.db');
     return await openDatabase(
       path,
       version: 1,
@@ -88,7 +87,7 @@ class GoalDBHelper {
   Future<int> insertGoal(Goal goal) async {
     var dbClient = await database;
     try {
-      return await dbClient.insert(goalsTable, goal.toMap());
+      return await dbClient.insert(goalsTable, withNewIntId(goal.toMap()));
     } catch (e) {
       debugPrint('GoalDB error: $e');
       return -1;
@@ -156,7 +155,7 @@ class GoalDBHelper {
   Future<int> insertContribution(GoalContribution contribution) async {
     var dbClient = await database;
     try {
-      return await dbClient.insert(contributionsTable, contribution.toMap());
+      return await dbClient.insert(contributionsTable, withNewIntId(contribution.toMap()));
     } catch (e) {
       debugPrint('GoalDB error: $e');
       return -1;

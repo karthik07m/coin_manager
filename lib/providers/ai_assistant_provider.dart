@@ -123,6 +123,15 @@ class AiAssistantProvider extends ChangeNotifier {
     'discard',
   ];
 
+  /// Whether the whole reply is one of [words]. Never a substring: "how much
+  /// did I spend yesterday" contains "yes" and "book 20" contains "ok", and
+  /// both used to move the money of a waiting transfer.
+  static bool _replyIs(String lower, List<String> words) {
+    String letters(String s) => s.replaceAll(RegExp(r'[^a-z\s]'), '').trim();
+    final reply = letters(lower);
+    return words.any((w) => letters(w) == reply);
+  }
+
   /// Example amounts sized for the user's currency: "coffee 150" read as a
   /// $150 coffee to a USD user, so the examples looked broken.
   // ponytail: two sizes by currency code; a per-currency table if the
@@ -312,9 +321,13 @@ class AiAssistantProvider extends ChangeNotifier {
         AiAssistantMessage.assistant(
           error is AiAssistantException
               ? error.message
-              : '😅 AI is unavailable right now, but quick commands like '
-                  '"coffee ${examplesFor(currencyCode).coffee}" always work — '
-                  'no internet needed.',
+              : _cloudUnreachable
+                  ? '😅 AI is unavailable right now, but quick commands like '
+                      '"coffee ${examplesFor(currencyCode).coffee}" always '
+                      'work — no internet needed.'
+                  // A failed save or delete is not the AI being down.
+                  : '😅 Something went wrong and I couldn\'t finish that. '
+                      'Check the List tab before trying again.',
         ),
       );
     } finally {
@@ -332,9 +345,9 @@ class AiAssistantProvider extends ChangeNotifier {
     String currencyCode,
   ) async {
     final transfer = _pendingTransfer!;
-    final confirmed = _confirmWords.any(lower.contains) &&
-        !_cancelWords.any(lower.contains);
-    final cancelled = _cancelWords.any(lower.contains);
+    final cancelled = _replyIs(lower, _cancelWords);
+    final confirmed = _replyIs(lower,
+        [..._confirmWords, 'transfer', 'transfer it', 'move it', 'yes please']);
 
     if (cancelled) {
       _pendingTransfer = null;
@@ -367,6 +380,8 @@ class AiAssistantProvider extends ChangeNotifier {
       ));
       return true;
     }
+    // "undo" right after this must not remove an older expense instead.
+    _lastSavedId = null;
     final money = _money(transfer.amount, currencySymbol, currencyCode);
     _messages.add(AiAssistantMessage.assistant(
       '✅ Transferred $money from ${transfer.fromName} to ${transfer.toName}.',
@@ -386,12 +401,11 @@ class AiAssistantProvider extends ChangeNotifier {
     String currencySymbol,
     String currencyCode,
   ) async {
-    final words = lower.replaceAll(RegExp(r'[^a-z\s]'), '').trim();
-    final cancelled = _cancelWords.contains(words);
-    final confirmed = !cancelled &&
-        (_confirmWords.contains(words) ||
-            const ['save', 'save it', 'add it', 'log it', 'looks good', 'correct']
-                .contains(words));
+    final cancelled = _replyIs(lower, _cancelWords);
+    final confirmed = _replyIs(lower, const [
+      ..._confirmWords,
+      'save', 'save it', 'add it', 'log it', 'looks good', 'correct',
+    ]);
     if (cancelled) {
       cancelPendingDraft();
       return true;
@@ -627,15 +641,26 @@ class AiAssistantProvider extends ChangeNotifier {
         return;
       }
       if (matches.length > 1) {
-        // Picking one for them would be guessing with their money.
+        // Picking one for them would be guessing with their money. Each day
+        // is a tap, carrying the new amount so it isn't lost on the way.
+        final to = request.newAmount == null
+            ? ''
+            : ' to ${request.newAmount!.toStringAsFixed(2)}';
+        final choices = {
+          for (final t in matches.take(5))
+            '${request.isDelete ? 'Delete' : 'Change'} ${request.term} on '
+                '${UtilityFunction.formateDate(t.date)}$to',
+        }.toList();
         final lines = matches.take(5).map((t) =>
             '•  ${UtilityFunction.formateDate(t.date)} · ${t.title} · '
             '${_money(t.amount, currencySymbol, currencyCode)}');
         _messages.add(AiAssistantMessage.assistant(
           '🔍 ${matches.length} transactions match "${request.term}":\n\n'
           '${lines.join('\n')}\n\n'
-          'Which one? Add the date — for example "$verb '
-          '${request.term} on ${UtilityFunction.formateDate(matches.first.date)}".',
+          '${choices.length > 1 ? 'Which one?' : 'They are on the same day, '
+              'so I can\'t tell them apart. Open the one you mean from the '
+              'List tab.'}',
+          suggestions: choices.length > 1 ? choices : const [],
         ));
         return;
       }
@@ -666,7 +691,9 @@ class AiAssistantProvider extends ChangeNotifier {
     for (final t in provider.transactions) {
       if (t.id == id) return t;
     }
-    return null;
+    // Saved into another month ("coffee 5 yesterday" on the 1st), so it is
+    // not in the loaded list.
+    return TransactionDBHelper().getTransactionById(id);
   }
 
   /// Applies an edit or delete once the user has said yes. Returns true when
@@ -675,12 +702,9 @@ class AiAssistantProvider extends ChangeNotifier {
     String lower,
     TransactionProvider? provider,
   ) async {
-    final words = lower.replaceAll(RegExp(r'[^a-z\s]'), '').trim();
-    final cancelled = _cancelWords.contains(words);
-    final confirmed = !cancelled &&
-        (_confirmWords.contains(words) ||
-            const ['do it', 'delete it', 'change it', 'go ahead']
-                .contains(words));
+    final cancelled = _replyIs(lower, _cancelWords);
+    final confirmed = _replyIs(
+        lower, const [..._confirmWords, 'delete it', 'change it']);
 
     if (cancelled) {
       final wasDelete = _pendingEdit!.isDelete;
@@ -701,7 +725,8 @@ class AiAssistantProvider extends ChangeNotifier {
 
     if (pending.isDelete) {
       await provider.deleteTransaction(pending.target.id);
-      if (_lastSavedId == pending.target.id) _lastSavedId = null;
+      // Whatever was saved before this is no longer what "undo" means.
+      _lastSavedId = null;
       _messages.add(AiAssistantMessage.assistant(
         '🗑️ Deleted "${pending.target.title}".',
         suggestions: const ['How much did I spend this month?'],
@@ -744,7 +769,8 @@ class AiAssistantProvider extends ChangeNotifier {
     final id = _lastSavedId;
     if (id == null || provider == null) {
       _messages.add(AiAssistantMessage.assistant(
-        'Nothing to undo — I haven\'t saved anything in this chat yet.',
+        'Nothing to undo. I can only take back the last expense or income '
+        'I added in this chat, not a transfer or a delete.',
       ));
       return;
     }
@@ -1010,10 +1036,10 @@ class AiAssistantProvider extends ChangeNotifier {
         '🔥 Spending fast — $gap over an even pace. Keep to '
             '${money(perDay)} a day to finish within budget.',
       BudgetPace.watch => used > expected
-          ? '👀 A little ahead of pace — $gap over an even spread.'
+          ? '👀 Spending a little fast — $gap over an even pace.'
           : '👀 On pace, but $pct of the budget is already used.',
       BudgetPace.onTrack => used > expected
-          ? 'You\'re on track — just $gap over an even spread.'
+          ? 'You\'re on track — just $gap over an even pace.'
           : 'You\'re on track — $gap under an even pace.',
     };
     return '📊 Budget: ${money(used)} of ${money(total)} used ($pct).\n'

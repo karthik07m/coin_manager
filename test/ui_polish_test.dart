@@ -54,7 +54,9 @@ class _Budgets extends MonthlyBudgetProvider {
   @override
   double getBudget(String categoryName, String month) => 500;
   @override
-  Future<double> fetchTotalBudget(String month) async => 2500;
+  Future<MonthBudgetSnapshot> monthBudget(String month) async =>
+      MonthBudgetSnapshot(
+          monthKey: month, totalBudget: 2500, categoryBudgets: const {});
 }
 
 class _BudgetTransactions extends TransactionProvider {
@@ -66,9 +68,9 @@ class _BudgetTransactions extends TransactionProvider {
       DateTime? totalsStartDate,
       DateTime? totalsEndDate}) async {}
   @override
-  Future<double> getExpenseTotalForRange(
+  Future<List<Transaction>> getExpensesForRange(
           {required DateTime startDate, required DateTime endDate}) async =>
-      100;
+      const [];
 }
 
 void main() {
@@ -334,7 +336,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('all six navigation destinations remain reachable at 320dp',
+  testWidgets('all five navigation destinations remain reachable at 320dp',
       (tester) async {
     await initialize(tester, 320);
     final selected = <int>[];
@@ -346,11 +348,10 @@ void main() {
       'Budget',
       'Charts',
       'AI',
-      'Settings'
     ]) {
       await tester.tap(find.text(label));
     }
-    expect(selected, [0, 1, 2, 3, 4, 5]);
+    expect(selected, [0, 1, 2, 3, 4]);
     expect(tester.takeException(), isNull);
   });
 

@@ -18,6 +18,7 @@ import '../utilities/theme_helper.dart';
 import '../widgets/calculator_field.dart';
 import '../db/transaction_db_helper.dart';
 import 'debt_form_screen.dart';
+import '../utilities/responsive.dart';
 
 class DebtDetailScreen extends StatefulWidget {
   static const String routeName = '/debt-detail';
@@ -552,7 +553,8 @@ class _DebtDetailScreenState extends State<DebtDetailScreen> {
                           );
                           if (picked != null) {
                             setModalState(() {
-                              paymentDate = picked;
+                              paymentDate = UtilityFunction.withTimeOf(
+                                  picked, paymentDate);
                             });
                           }
                         },
@@ -653,8 +655,8 @@ class _DebtDetailScreenState extends State<DebtDetailScreen> {
                           ),
                           subtitle: Text(
                             debt.isLiability
-                                ? 'Paid to ${debt.debtorName}; not counted as spending'
-                                : 'Received from ${debt.debtorName}; not counted as income',
+                                ? 'Paid to ${debt.debtorName}; counts as spending'
+                                : 'Received from ${debt.debtorName}; counts as income',
                             style: AppTextStyles.caption.copyWith(
                               color: context.textSecondary,
                               fontSize: 11,
@@ -1572,7 +1574,7 @@ class _DebtDetailScreenState extends State<DebtDetailScreen> {
           ),
         ],
       ),
-      body: Consumer2<DebtProvider, SettingsProvider>(
+      body: context.constrainedContent(Consumer2<DebtProvider, SettingsProvider>(
         builder: (context, debtProvider, settingsProvider, child) {
           final debt = debtProvider.getDebtById(widget.debtId);
           final currencySymbol = settingsProvider.currencySymbol;
@@ -1594,7 +1596,7 @@ class _DebtDetailScreenState extends State<DebtDetailScreen> {
           } else if (progress >= 80) {
             statusColor = AppColors.warning;
           } else {
-            statusColor = context.appAccent;
+            statusColor = context.appAccentText;
           }
 
           return SingleChildScrollView(
@@ -1791,7 +1793,7 @@ class _DebtDetailScreenState extends State<DebtDetailScreen> {
                                       style: AppTextStyles.caption.copyWith(
                                         fontSize: 11,
                                         fontWeight: FontWeight.bold,
-                                        color: context.appAccent,
+                                        color: context.appAccentText,
                                       ),
                                     ),
                                   ],
@@ -1992,7 +1994,7 @@ class _DebtDetailScreenState extends State<DebtDetailScreen> {
                                                 'in transactions',
                                                 style: AppTextStyles.caption
                                                     .copyWith(
-                                                  color: context.appAccent,
+                                                  color: context.appAccentText,
                                                   fontSize: 10,
                                                   letterSpacing: 0,
                                                 ),
@@ -2017,7 +2019,7 @@ class _DebtDetailScreenState extends State<DebtDetailScreen> {
             ),
           );
         },
-      ),
+      )),
       bottomNavigationBar: Consumer<DebtProvider>(
         builder: (context, debtProvider, child) {
           final debt = debtProvider.getDebtById(widget.debtId);
@@ -2080,7 +2082,7 @@ class _DebtDetailScreenState extends State<DebtDetailScreen> {
                     icon: Icons.link_rounded,
                     label: 'Link',
                     tooltip: 'Link existing transaction',
-                    color: context.appAccent,
+                    color: context.appAccentText,
                     onTap: () => _showLinkTransactionSheet(debt)),
                 const SizedBox(width: 8),
                 _buildBarAction(

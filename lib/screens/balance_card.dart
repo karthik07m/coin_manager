@@ -1,3 +1,5 @@
+import 'dart:math' show min;
+
 import 'package:coin_manager/utilities/functions.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -5,6 +7,7 @@ import '../utilities/constants.dart';
 import '../utilities/theme_helper.dart';
 import '../providers/settings_provider.dart';
 import 'package:provider/provider.dart';
+import 'all_transactions_screen.dart';
 import 'calendar_expense_screen.dart';
 import '../widgets/animated_number.dart';
 import '../widgets/tappable.dart';
@@ -33,6 +36,11 @@ class BalanceCard extends StatelessWidget {
     final now = DateTime.now();
     return selectedMonth.year == now.year && selectedMonth.month == now.month;
   }
+  bool get _isFutureMonth => UtilityFunction.isFutureMonth(selectedMonth);
+
+  // Half a cent of tolerance: summed doubles rarely land on exactly zero.
+  bool get _isOverspent => totalExpenses - totalIncome >= 0.005;
+
   final ValueChanged<DateTime> onMonthChanged;
 
   const BalanceCard({
@@ -66,7 +74,7 @@ class BalanceCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final balance = totalIncome - totalExpenses;
+    final balance = (totalIncome - totalExpenses).abs();
     final currencySymbol = context.watch<SettingsProvider>().currencySymbol;
 
     return Padding(
@@ -84,10 +92,7 @@ class BalanceCard extends StatelessWidget {
               Row(
                 children: [
                   Expanded(
-                    child: Text(
-                        _isCurrentMonth
-                            ? 'Left this month'
-                            : 'Left in ${DateFormat('MMMM').format(selectedMonth)}',
+                    child: Text(_title,
                         style: AppTextStyles.bodyMedium.copyWith(
                             color: context.textSecondary,
                             fontWeight: FontWeight.w600)),
@@ -118,7 +123,9 @@ class BalanceCard extends StatelessWidget {
                   style: AppTextStyles.h1.copyWith(
                       fontSize: 40,
                       letterSpacing: -1.4,
-                      color: context.textPrimary),
+                      color: _isOverspent
+                          ? AppColors.negative
+                          : context.textPrimary),
                   duration: MediaQuery.disableAnimationsOf(context)
                       ? Duration.zero
                       : const Duration(milliseconds: 900),
@@ -147,12 +154,14 @@ class BalanceCard extends StatelessWidget {
                     MediaQuery.textScalerOf(context).scale(14) > 20;
                 final income = _buildMetricCard(context,
                     label: 'Income',
+                    isExpense: false,
                     amount: totalIncome,
                     icon: Icons.south_west_rounded,
                     color: AppColors.positive,
                     currencySymbol: currencySymbol);
                 final expense = _buildMetricCard(context,
                     label: 'Expenses',
+                    isExpense: true,
                     amount: totalExpenses,
                     icon: Icons.north_east_rounded,
                     color: AppColors.negative,
@@ -167,7 +176,8 @@ class BalanceCard extends StatelessWidget {
                   Expanded(child: expense)
                 ]);
               }),
-              if (previousMonthExpenses > 0) ...[
+              // Nothing is spent yet in a month that hasn't started.
+              if (previousMonthExpenses > 0 && !_isFutureMonth) ...[
                 const SizedBox(height: 12),
                 _buildSpendingComparison(context, currencySymbol),
               ],
@@ -178,33 +188,59 @@ class BalanceCard extends StatelessWidget {
     );
   }
 
+  /// Says what the figure means, so an overspent month isn't "left −$50".
+  String get _title {
+    if (_isCurrentMonth) {
+      return _isOverspent ? 'Overspent so far' : 'Left this month';
+    }
+    final month = DateFormat('MMMM').format(selectedMonth);
+    if (_isFutureMonth) {
+      return _isOverspent
+          ? 'Expected shortfall in $month'
+          : 'Expected left in $month';
+    }
+    return _isOverspent ? 'Overspent in $month' : 'Left in $month';
+  }
+
   /// One quiet sentence under the figure, the way banking apps caption a
   /// balance, instead of a status badge.
   String _caption(String currencySymbol) {
-    final balance = totalIncome - totalExpenses;
-    String money(double v) =>
-        UtilityFunction.addCommaWithSign(v.abs(), currencySymbol: currencySymbol);
-    if (totalIncome == 0 && totalExpenses == 0) return 'No activity yet';
-    if (balance < 0) return 'Spent ${money(balance)} more than you earned';
-    return 'Left after expenses from ${money(totalIncome)} earned';
+    if (totalIncome == 0 && totalExpenses == 0) {
+      return _isFutureMonth ? 'Nothing scheduled yet' : 'No activity yet';
+    }
+    if (_isFutureMonth) return "Based on what's already scheduled";
+    if (_isOverspent) {
+      return totalIncome == 0
+          ? 'No income recorded yet'
+          : 'Spent more than you earned';
+    }
+    final income = UtilityFunction.addCommaWithSign(totalIncome,
+        currencySymbol: currencySymbol);
+    return 'Left after expenses from $income earned';
   }
 
   Widget _buildMetricCard(
     BuildContext context, {
     required String label,
+    required bool isExpense,
     required double amount,
     required IconData icon,
     required Color color,
     required String currencySymbol,
   }) {
-    return Container(
+    return SizedBox(
       width: double.infinity,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
+      child: Tappable(
         color: _tileColor(context),
-        borderRadius: BorderRadius.circular(18),
-      ),
-      child: Column(
+        borderRadius: 18,
+        padding: const EdgeInsets.all(14),
+        // The list stops at today, so a future month falls through to the
+        // card, whose calendar shows what is scheduled.
+        onTap: _isFutureMonth
+            ? null
+            : () => AllTransactionsScreen.openMonth(context, selectedMonth,
+                isExpense: isExpense),
+        child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(children: [
@@ -226,7 +262,7 @@ class BalanceCard extends StatelessWidget {
                     .copyWith(fontSize: 18, color: context.textPrimary)),
           ),
         ],
-      ),
+      )),
     );
   }
 
@@ -254,10 +290,18 @@ class BalanceCard extends StatelessWidget {
             : Icons.trending_up;
 
     final String changeText = noChange
-        ? 'Same as last month'
-        : isDecrease
-            ? 'Down from last month'
-            : 'Up from last month';
+        ? 'Same spending'
+        : '${UtilityFunction.addCommaWithSign(change.abs(), currencySymbol: currencySymbol)} '
+            '${isDecrease ? 'less' : 'more'} spent';
+
+    // The month in progress is compared with the same days; say which.
+    var previousMonth = DateFormat('MMMM')
+        .format(DateTime(selectedMonth.year, selectedMonth.month - 1));
+    if (_isCurrentMonth) {
+      final lastDay = min(DateTime.now().day,
+          DateTime(selectedMonth.year, selectedMonth.month, 0).day);
+      previousMonth += lastDay == 1 ? ' 1' : ' 1–$lastDay';
+    }
 
     return Container(
       padding: const EdgeInsets.all(AppDimensions.spacing12),
@@ -292,7 +336,7 @@ class BalanceCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'vs Last Month',
+                  'vs $previousMonth',
                   style: AppTextStyles.caption.copyWith(
                     color: context.textSecondary,
                     fontSize: 11,
@@ -311,43 +355,23 @@ class BalanceCard extends StatelessWidget {
             ),
           ),
 
-          // Percentage and amount
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              if (!noChange)
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      isDecrease ? Icons.arrow_downward : Icons.arrow_upward,
-                      size: 12,
-                      color: changeColor,
-                    ),
-                    const SizedBox(width: 2),
-                    Text(
-                      '${percentChange.abs().toStringAsFixed(1)}%',
-                      style: AppTextStyles.bodyMedium.copyWith(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 14,
-                        color: changeColor,
-                      ),
-                    ),
-                  ],
-                ),
-              const SizedBox(height: 2),
-              Text(
-                UtilityFunction.addCommaWithSign(
-                  change.abs(),
-                  currencySymbol: currencySymbol,
-                ),
-                style: AppTextStyles.caption.copyWith(
-                  color: context.textSecondary,
-                  fontSize: 11,
-                ),
+          if (!noChange) ...[
+            const SizedBox(width: 8),
+            Icon(
+              isDecrease ? Icons.arrow_downward : Icons.arrow_upward,
+              size: 12,
+              color: changeColor,
+            ),
+            const SizedBox(width: 2),
+            Text(
+              '${percentChange.abs().toStringAsFixed(1)}%',
+              style: AppTextStyles.bodyMedium.copyWith(
+                fontWeight: FontWeight.bold,
+                fontSize: 14,
+                color: changeColor,
               ),
-            ],
-          ),
+            ),
+          ],
         ],
       ),
     );
@@ -404,10 +428,12 @@ class _MonthPickerDialogState extends State<_MonthPickerDialog> {
               children: [
                 IconButton(
                   tooltip: 'Previous year',
-                  onPressed: () => setState(() {
-                    _viewingDate =
-                        DateTime(_viewingDate.year - 1, _viewingDate.month);
-                  }),
+                  onPressed: _viewingDate.year <= firstCalendarYear
+                      ? null
+                      : () => setState(() {
+                            _viewingDate = DateTime(
+                                _viewingDate.year - 1, _viewingDate.month);
+                          }),
                   icon: const Icon(Icons.chevron_left),
                 ),
                 Text('${_viewingDate.year}',
@@ -416,10 +442,12 @@ class _MonthPickerDialogState extends State<_MonthPickerDialog> {
                         color: context.textPrimary)),
                 IconButton(
                   tooltip: 'Next year',
-                  onPressed: () => setState(() {
-                    _viewingDate =
-                        DateTime(_viewingDate.year + 1, _viewingDate.month);
-                  }),
+                  onPressed: _viewingDate.year >= lastCalendarYear
+                      ? null
+                      : () => setState(() {
+                            _viewingDate = DateTime(
+                                _viewingDate.year + 1, _viewingDate.month);
+                          }),
                   icon: const Icon(Icons.chevron_right),
                 ),
               ],
@@ -445,34 +473,48 @@ class _MonthPickerDialogState extends State<_MonthPickerDialog> {
                   final isSelected = month.month == widget.initialDate.month &&
                       month.year == widget.initialDate.year;
 
-                  return InkWell(
+                  final now = DateTime.now();
+                  final isThisMonth =
+                      month.month == now.month && month.year == now.year;
+
+                  return Semantics(
+                    button: true,
+                    selected: isSelected,
+                    label: DateFormat('MMMM yyyy').format(month),
+                    excludeSemantics: true,
                     onTap: () => widget.onMonthSelected(month),
-                    borderRadius:
-                        BorderRadius.circular(AppDimensions.radiusMedium),
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: isSelected
-                            ? context.appAccent
-                            : context.appBackground,
-                        borderRadius:
-                            BorderRadius.circular(AppDimensions.radiusMedium),
-                        border: isSelected
-                            ? null
-                            : Border.all(
-                                color: context.appBorder,
-                                width: 1,
-                              ),
-                      ),
-                      child: Center(
-                        child: Text(
-                          DateFormat('MMM').format(month),
-                          style: AppTextStyles.bodyMedium.copyWith(
-                            color: isSelected
-                                ? Theme.of(context).colorScheme.onPrimary
-                                : context.textSecondary,
-                            fontWeight: isSelected
-                                ? FontWeight.bold
-                                : FontWeight.normal,
+                    child: InkWell(
+                      onTap: () => widget.onMonthSelected(month),
+                      borderRadius:
+                          BorderRadius.circular(AppDimensions.radiusMedium),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: isSelected
+                              ? context.appAccent
+                              : context.appBackground,
+                          borderRadius:
+                              BorderRadius.circular(AppDimensions.radiusMedium),
+                          border: isSelected
+                              ? null
+                              : Border.all(
+                                  // Marks the way back to the current month.
+                                  color: isThisMonth
+                                      ? context.appAccent
+                                      : context.appBorder,
+                                  width: isThisMonth ? 2 : 1,
+                                ),
+                        ),
+                        child: Center(
+                          child: Text(
+                            DateFormat('MMM').format(month),
+                            style: AppTextStyles.bodyMedium.copyWith(
+                              color: isSelected
+                                  ? Theme.of(context).colorScheme.onPrimary
+                                  : context.textSecondary,
+                              fontWeight: isSelected
+                                  ? FontWeight.bold
+                                  : FontWeight.normal,
+                            ),
                           ),
                         ),
                       ),

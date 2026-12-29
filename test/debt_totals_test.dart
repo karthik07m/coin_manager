@@ -93,7 +93,7 @@ void main() {
     expect((await db.getDebtById('d'))!.status, DebtStatus.paid);
   });
 
-  test('loan rows are left out of expense totals, plain rows are not',
+  test('loan rows count toward expense totals like plain rows',
       () async {
     final transactions = TransactionDBHelper();
     for (final id in ['lent', 'groceries']) {
@@ -109,9 +109,7 @@ void main() {
     await DebtDBHelper().insertDebt(loan(amount: 20)..transactionId = 'lent');
 
     final rows = await transactions.getTransactions();
-    expect(rows.singleWhere((t) => t.id == 'lent').excludedFromTotals, isTrue);
-    expect(rows.singleWhere((t) => t.id == 'groceries').excludedFromTotals,
-        isFalse);
-    expect(await transactions.getTotalExpensesByPeriod(), 7);
+    expect(rows.where((t) => t.excludedFromTotals), isEmpty);
+    expect(await transactions.getTotalExpensesByPeriod(), 27);
   });
 }

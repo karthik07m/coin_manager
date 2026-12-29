@@ -158,6 +158,60 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('picking a date keeps the time, and the time can be changed',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({'enableNotifications': false});
+    final settings = SettingsProvider();
+    await settings.ready;
+    await settings.toggleTimeFormat(true);
+    tester.view.physicalSize = const Size(400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final existing = Transaction.createNew(
+        id: 'plain',
+        title: 'Lunch',
+        amount: 12,
+        categoryId: 9,
+        accountId: 4,
+        date: DateTime(2026, 9, 9, 13, 45),
+        isExpense: true);
+    await tester.pumpWidget(MultiProvider(
+        providers: [
+          ChangeNotifierProvider<SettingsProvider>.value(value: settings),
+          ChangeNotifierProvider<TransactionProvider>.value(
+              value: _Transactions()),
+          ChangeNotifierProvider<DebtProvider>(create: (_) => _Debts()),
+          ChangeNotifierProvider<CategoryProvider>(
+              create: (_) => _Categories()),
+          ChangeNotifierProvider<AccountProvider>(create: (_) => _Accounts()),
+        ],
+        child: MaterialApp(home: TransactionForm(transaction: existing))));
+    await tester.pumpAndSettle();
+    expect(find.text('13:45'), findsOneWidget);
+
+    await tester.tap(find.text('Sep 9, 2026'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(
+        of: find.byType(DatePickerDialog), matching: find.text('5')));
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sep 5, 2026'), findsOneWidget);
+    expect(find.text('13:45'), findsOneWidget);
+
+    await tester.tap(find.text('13:45'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.keyboard_outlined));
+    await tester.pumpAndSettle();
+    final fields = find.descendant(
+        of: find.byType(TimePickerDialog), matching: find.byType(TextField));
+    await tester.enterText(fields.first, '08');
+    await tester.enterText(fields.last, '05');
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(find.text('08:05'), findsOneWidget);
+    expect(find.text('Sep 5, 2026'), findsOneWidget);
+  });
+
   testWidgets('a loan transaction row says who the money went to',
       (tester) async {
     SharedPreferences.setMockInitialValues({});

@@ -1,4 +1,6 @@
+import 'cloud_sync_screen.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../utilities/page_transitions.dart';
@@ -41,7 +43,9 @@ class SettingsScreen extends StatelessWidget {
           // Keeps settings rows readable instead of full-bleed on tablets.
           constraints: BoxConstraints(maxWidth: context.maxContentWidth),
           child: ListView(
-            padding: const EdgeInsets.all(AppDimensions.spacing16),
+            padding: const EdgeInsets.all(AppDimensions.spacing16).copyWith(
+                bottom: AppDimensions.spacing16 +
+                    MediaQuery.paddingOf(context).bottom),
             children: [
               _buildSection(
                 context,
@@ -117,7 +121,7 @@ class SettingsScreen extends StatelessWidget {
                         subtitle: switch (settings.themeMode) {
                           ThemeMode.light => 'Light',
                           ThemeMode.dark => 'Dark',
-                          ThemeMode.system => 'Match phone',
+                          ThemeMode.system => kIsWeb ? 'Match browser' : 'Match phone',
                         },
                         trailing: SegmentedButton<ThemeMode>(
                           showSelectedIcon: false,
@@ -126,8 +130,8 @@ class SettingsScreen extends StatelessWidget {
                             ButtonSegment(
                                 value: ThemeMode.system,
                                 icon: Icon(Icons.brightness_auto_outlined,
-                                size: 18, semanticLabel: 'Match phone'),
-                                tooltip: 'Match phone'),
+                                size: 18, semanticLabel: kIsWeb ? 'Match browser' : 'Match phone'),
+                                tooltip: kIsWeb ? 'Match browser' : 'Match phone'),
                             ButtonSegment(
                                 value: ThemeMode.light,
                                 icon: Icon(Icons.light_mode_outlined,
@@ -193,6 +197,7 @@ class SettingsScreen extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: AppDimensions.spacing24),
+              if (!kIsWeb) ...[
               _buildSection(
                 context,
                 title: 'Notifications',
@@ -249,6 +254,7 @@ class SettingsScreen extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: AppDimensions.spacing24),
+              ],
               Consumer<SettingsProvider>(
                 builder: (context, settings, child) {
                   return _buildSection(
@@ -355,6 +361,7 @@ class SettingsScreen extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: AppDimensions.spacing24),
+              if (!kIsWeb) ...[
               _buildSection(
                 context,
                 title: 'Security',
@@ -380,6 +387,7 @@ class SettingsScreen extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: AppDimensions.spacing24),
+              ],
               _buildSection(
                 context,
                 title: 'Data & Backup',
@@ -393,6 +401,7 @@ class SettingsScreen extends StatelessWidget {
                     onTap: () => Navigator.pushNamed(
                         context, ActivityHistoryScreen.routeName),
                   ),
+                  if (!kIsWeb)
                   _buildSettingTile(
                     context,
                     icon: Icons.backup_outlined,
@@ -403,6 +412,7 @@ class SettingsScreen extends StatelessWidget {
                       await _createBackup(context);
                     },
                   ),
+                  if (!kIsWeb)
                   _buildSettingTile(
                     context,
                     icon: Icons.folder_open,
@@ -413,6 +423,17 @@ class SettingsScreen extends StatelessWidget {
                       Navigator.pushNamed(context, '/backup_management');
                     },
                   ),
+                  _buildSettingTile(
+                    context,
+                    icon: Icons.cloud_sync_outlined,
+                    activeIcon: Icons.cloud_sync,
+                    title: 'Cloud Sync (phone + web)',
+                    subtitle: 'Keep Coinly in sync across your devices',
+                    onTap: () {
+                      Navigator.pushNamed(context, CloudSyncScreen.routeName);
+                    },
+                  ),
+                  if (!kIsWeb)
                   _buildSettingTile(
                     context,
                     icon: Icons.cloud_outlined,
@@ -480,6 +501,7 @@ class SettingsScreen extends StatelessWidget {
                       );
                     },
                   ),
+                  if (!kIsWeb)
                   _buildSettingTile(
                     context,
                     icon: Icons.star_rate_outlined,
@@ -766,7 +788,8 @@ class SettingsScreen extends StatelessWidget {
               onPressed: () => Navigator.of(ctx).pop(),
               child: const Text('Close'),
             ),
-            FilledButton.icon(
+            if (!kIsWeb) // the browser has already downloaded it
+              FilledButton.icon(
               onPressed: () async {
                 Navigator.of(ctx).pop();
                 await exportService.shareExport(result);
@@ -791,9 +814,11 @@ class SettingsScreen extends StatelessWidget {
     final picked = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['csv', 'xlsx', 'xls'],
+      withData: true, // browsers give the contents, never a path
     );
-    if (picked == null || picked.files.single.path == null) return;
-    final path = picked.files.single.path!;
+    final bytes = picked?.files.single.bytes;
+    if (bytes == null) return;
+    final name = picked!.files.single.name.toLowerCase();
 
     if (!context.mounted) return;
     showDialog(
@@ -812,10 +837,10 @@ class SettingsScreen extends StatelessWidget {
 
     try {
       ImportResult result;
-      if (path.toLowerCase().endsWith('.xlsx') || path.toLowerCase().endsWith('.xls')) {
-        result = await ImportService().importTransactionsExcel(path);
+      if (name.endsWith('.xlsx') || name.endsWith('.xls')) {
+        result = await ImportService().importTransactionsExcel(bytes);
       } else {
-        result = await ImportService().importTransactionsCsv(path);
+        result = await ImportService().importTransactionsCsv(bytes);
       }
 
       // Refresh app state so imported rows appear without a restart.

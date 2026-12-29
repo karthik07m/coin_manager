@@ -290,7 +290,7 @@ class _CalculatorBottomSheetState extends State<_CalculatorBottomSheet> {
                     width: 1,
                   ),
                 ),
-                child: Column(
+                child: KeypadKeyboard(onKey: _onKeyTap, onBackspace: _onBackspace, onEnter: _onDone, child: Column(
                   children: [
                     _buildKeyRow(context, ['7', '8', '9', '÷']),
                     const SizedBox(height: 12),
@@ -300,7 +300,7 @@ class _CalculatorBottomSheetState extends State<_CalculatorBottomSheet> {
                     const SizedBox(height: 12),
                     _buildKeyRow(context, ['0', '.', '⌫', '+']),
                   ],
-                ),
+                )),
               ),
               const SizedBox(height: 16),
 
@@ -384,7 +384,7 @@ class _CalculatorBottomSheetState extends State<_CalculatorBottomSheet> {
                           fontSize: isOperator ? 28 : 24,
                           fontWeight: FontWeight.w500,
                           color: isOperator
-                              ? context.appAccent
+                              ? context.appAccentText
                               : context.textPrimary,
                         ),
                       ),
@@ -395,4 +395,76 @@ class _CalculatorBottomSheetState extends State<_CalculatorBottomSheet> {
       ),
     );
   }
+}
+
+/// Lets a physical keyboard drive an on-screen keypad (browsers, tablets).
+/// Stays out of the way while a text field is being typed in or another
+/// route (a picker, a dialog) is on top.
+class KeypadKeyboard extends StatefulWidget {
+  final ValueChanged<String> onKey;
+  final VoidCallback onBackspace;
+  final VoidCallback onEnter;
+  final Widget child;
+
+  const KeypadKeyboard({
+    super.key,
+    required this.onKey,
+    required this.onBackspace,
+    required this.onEnter,
+    required this.child,
+  });
+
+  @override
+  State<KeypadKeyboard> createState() => _KeypadKeyboardState();
+}
+
+class _KeypadKeyboardState extends State<KeypadKeyboard> {
+  @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_handle);
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_handle);
+    super.dispose();
+  }
+
+  bool _handle(KeyEvent event) {
+    final keyboard = HardwareKeyboard.instance;
+    final focus = FocusManager.instance.primaryFocus;
+    if (event is KeyUpEvent ||
+        keyboard.isControlPressed ||
+        keyboard.isMetaPressed ||
+        keyboard.isAltPressed ||
+        ModalRoute.of(context)?.isCurrent == false ||
+        focus?.context?.findAncestorWidgetOfExactType<EditableText>() != null) {
+      return false;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.backspace) {
+      widget.onBackspace();
+      return true;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.enter ||
+        event.logicalKey == LogicalKeyboardKey.numpadEnter) {
+      // A button reached with Tab keeps its own Enter; holding Enter must
+      // not save twice.
+      if (event is KeyRepeatEvent || focus is! FocusScopeNode) return false;
+      widget.onEnter();
+      return true;
+    }
+    final key = switch (event.character) {
+      '*' => '×',
+      '/' => '÷',
+      final c? when RegExp(r'^[0-9.+-]$').hasMatch(c) => c,
+      _ => null,
+    };
+    if (key == null) return false;
+    widget.onKey(key);
+    return true;
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

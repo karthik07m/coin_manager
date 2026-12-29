@@ -125,20 +125,18 @@ class AccountProvider extends ChangeNotifier {
   // Load all accounts from database
   Future<void> loadAccounts() async {
     try {
-      _accounts = await _dbHelper.getAllAccounts();
+      final accounts = await _dbHelper.getAllAccounts();
+      // Work out balances BEFORE these accounts are visible to anyone.
+      // Account.fromMap sets currentBalance to the opening balance, and any
+      // other provider's rebuild while this awaits would show that instead.
+      await _calculateBalances(accounts);
+      _accounts = accounts;
       if (_selectedAccount == null && _accounts.isNotEmpty) {
         _selectedAccount = _accounts.firstWhere(
           (acc) => acc.isDefault,
           orElse: () => _accounts.first,
         );
       }
-      // Calculate current balances from transactions BEFORE notifying
-      // listeners. Account.fromMap sets currentBalance = initialBalance,
-      // which can be a back-calculated negative value after balance edits.
-      // Notifying before recalculation caused the UI to briefly flash the
-      // wrong (initialBalance) value — e.g. a negative number that would
-      // then correct itself once the real balance was computed.
-      await _calculateAllBalances();
       _isLoaded = true;
       notifyListeners();
       // An account's currency may have changed — refresh transaction totals
@@ -151,10 +149,10 @@ class AccountProvider extends ChangeNotifier {
     }
   }
 
-  // Calculate current balance for all accounts from transactions
-  Future<void> _calculateAllBalances() async {
+  // Calculate current balance for these accounts from transactions
+  Future<void> _calculateBalances(List<Account> accounts) async {
     try {
-      for (var account in _accounts) {
+      for (var account in accounts) {
         if (account.id != null) {
           try {
             final balance = await _dbHelper.calculateAccountBalance(
@@ -170,7 +168,7 @@ class AccountProvider extends ChangeNotifier {
         }
       }
     } catch (e) {
-      debugPrint('Error in _calculateAllBalances: $e');
+      debugPrint('Error in _calculateBalances: $e');
     }
   }
 
@@ -262,27 +260,27 @@ class AccountProvider extends ChangeNotifier {
 
   /// Net worth at the end of each of the last [months] months (oldest first),
   /// reconstructed from transaction history. The final point matches the live
-  /// net worth exactly (it counts all transactions, like the header does).
+  /// net worth exactly.
   Future<List<NetWorthPoint>> netWorthTrend({int months = 6}) async {
     final now = DateTime.now();
     final points = <NetWorthPoint>[];
     for (int i = months - 1; i >= 0; i--) {
       final monthStart = DateTime(now.year, now.month - i, 1);
       final isCurrent = i == 0;
-      // For past months use the end-of-month cutoff; for the current month
-      // count everything so the last point equals the displayed net worth.
-      final cutoff = isCurrent
-          ? DateTime(9999)
-          : DateTime(monthStart.year, monthStart.month + 1, 1);
+      // Past months stop at their last moment: the 1st at midnight is already
+      // next month's rent. The current month stops today like the displayed
+      // net worth, since next month's salary and bills are already stored.
+      final cutoff = DateTime(monthStart.year, monthStart.month + 1, 1)
+          .subtract(const Duration(milliseconds: 1));
       double assets = 0.0;
       double liabilities = 0.0;
       for (final account in _accounts) {
         if (account.id == null) continue;
-        final bal = await _dbHelper.calculateAccountBalanceAsOf(
-          account.id!,
-          cutoff,
-          isLiability: account.isLiability,
-        );
+        final bal = isCurrent
+            ? await _dbHelper.calculateAccountBalance(account.id!,
+                isLiability: account.isLiability)
+            : await _dbHelper.calculateAccountBalanceAsOf(account.id!, cutoff,
+                isLiability: account.isLiability);
         // Convert to base currency (uses current rates as an approximation
         // for historical points — we don't store historical FX).
         final inBase = _toBase(bal, account.currency);

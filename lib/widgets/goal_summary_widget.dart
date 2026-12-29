@@ -78,7 +78,7 @@ class GoalSummaryWidget extends StatelessWidget {
                         child: Text(
                           '${activeGoals.length} active',
                           style: AppTextStyles.caption.copyWith(
-                            color: context.appAccent,
+                            color: context.appAccentText,
                             fontWeight: FontWeight.w600,
                             fontSize: 11,
                           ),

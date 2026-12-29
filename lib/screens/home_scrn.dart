@@ -23,6 +23,7 @@ import 'package:flutter/services.dart';
 import '../models/account.dart';
 import 'account_management_screen.dart';
 import 'all_transactions_screen.dart';
+import 'setting.dart';
 import '../widgets/tappable.dart';
 
 class HomePage extends StatefulWidget {
@@ -36,6 +37,7 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   DateTime _selectedMonth = DateTime.now();
+  bool _wasVisible = true; // initState does the first load
 
   @override
   void initState() {
@@ -57,6 +59,17 @@ class _HomePageState extends State<HomePage> {
     });
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Every screen loads its own month into the one shared transaction list,
+    // so take this month back whenever Home reappears. TickerMode is off
+    // while another tab or a full-screen page covers it.
+    final visible = TickerMode.of(context);
+    if (visible && !_wasVisible) _fetchData(context, _selectedMonth);
+    _wasVisible = visible;
+  }
+
   Future<void> _fetchData(BuildContext context, DateTime month) async {
     final transactionProvider =
         Provider.of<TransactionProvider>(context, listen: false);
@@ -64,16 +77,20 @@ class _HomePageState extends State<HomePage> {
     final startDate = DateTime(month.year, month.month, 1);
     final endDate = DateTime(month.year, month.month + 1, 0);
 
-    // Independent loads — run in parallel instead of serially.
+    // The month itself loads last and is the one that redraws the screen.
     await Future.wait([
-      transactionProvider.loadTransactionsFromDB(
-        startDate: startDate,
-        endDate: endDate,
-      ),
-      transactionProvider.loadUpcomingTransactions(),
+      transactionProvider.loadUpcomingTransactions(notify: false),
       // Previous month for comparison
-      transactionProvider.loadPreviousMonthExpenses(month),
+      transactionProvider.loadPreviousMonthExpenses(month, notify: false),
+      if (UtilityFunction.isFutureMonth(month))
+        transactionProvider.loadScheduledTransactions(month),
     ]);
+    // Moved on to another month meanwhile; that load is already under way.
+    if (month != _selectedMonth) return;
+    await transactionProvider.loadTransactionsFromDB(
+      startDate: startDate,
+      endDate: endDate,
+    );
   }
 
   @override
@@ -82,7 +99,10 @@ class _HomePageState extends State<HomePage> {
       backgroundColor: context.appBackground,
       body: Consumer2<TransactionProvider, SettingsProvider>(
         builder: (context, transactionProvider, settingsProvider, child) {
-          final transactions = transactionProvider.transactions;
+          // A month that hasn't started has only scheduled entries to show.
+          final transactions = UtilityFunction.isFutureMonth(_selectedMonth)
+              ? transactionProvider.transactionsWithScheduled
+              : transactionProvider.transactions;
 
           // Calculate totals — scoped to the selected month. The provider's
           // transaction list is shared across tabs and may hold a wider range
@@ -262,6 +282,12 @@ class _HomePageState extends State<HomePage> {
   ) {
     if (!settingsProvider.hasVisibleHomeWidgets) {
       return Column(children: [
+        // Settings is where the hidden cards are switched back on.
+        const Align(
+          alignment: Alignment.centerRight,
+          child: Padding(
+              padding: EdgeInsets.all(12), child: _SettingsButton()),
+        ),
         const IndiaSetupCard(),
         _buildAllWidgetsHiddenState(context),
       ]);
@@ -288,6 +314,7 @@ class _HomePageState extends State<HomePage> {
                   ],
                 ),
               ),
+              const _SettingsButton(),
             ],
           ),
         ),
@@ -395,9 +422,7 @@ class _HomePageState extends State<HomePage> {
               borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
               border: context.cardBorder,
             ),
-            child: RecentTransactionsWidget(
-              onTabSelected: widget.onTabSelected,
-            ),
+            child: RecentTransactionsWidget(month: _selectedMonth),
           ),
 
         const SizedBox(height: 80),
@@ -480,7 +505,7 @@ class _HomePageState extends State<HomePage> {
                     child: Text(
                       'Manage',
                       style: AppTextStyles.caption.copyWith(
-                        color: context.appAccent,
+                        color: context.appAccentText,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -583,7 +608,11 @@ class _HomePageState extends State<HomePage> {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              isLiability ? 'Amount Owed' : 'Balance',
+                              isLiability
+                                  ? 'Amount Owed'
+                                  : (acc.currentBalance < 0
+                                      ? 'Overdrawn'
+                                      : 'Balance'),
                               style: AppTextStyles.caption.copyWith(
                                 color: context.textSecondary,
                                 fontSize: 9,
@@ -620,4 +649,16 @@ class _HomePageState extends State<HomePage> {
         return Icons.account_balance_wallet;
     }
   }
+}
+
+class _SettingsButton extends StatelessWidget {
+  const _SettingsButton();
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+        tooltip: 'Settings',
+        icon: Icon(Icons.settings_outlined, color: context.textPrimary),
+        onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const SettingsScreen())),
+      );
 }

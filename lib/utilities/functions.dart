@@ -8,6 +8,22 @@ class UtilityFunction {
     return DateFormat.yMMMd().format(date);
   }
 
+  /// Whether [month] starts after the current one.
+  static bool isFutureMonth(DateTime month) {
+    final now = DateTime.now();
+    return !DateTime(month.year, month.month)
+        .isBefore(DateTime(now.year, now.month + 1));
+  }
+
+  /// Date pickers and typed dates ("yesterday") arrive at midnight; this gives
+  /// them [clock]'s time of day so the entry isn't filed at 12:00 AM. A date
+  /// that already carries a time is left alone.
+  static DateTime withTimeOf(DateTime date, DateTime clock) =>
+      date.hour != 0 || date.minute != 0
+          ? date
+          : DateTime(date.year, date.month, date.day, clock.hour, clock.minute,
+              clock.second);
+
   /// "42%", capped at "999%+" so a near-zero budget can't print "50538%".
   static String budgetPercent(double percent) =>
       percent >= 1000 ? '999%+' : '${percent.toStringAsFixed(0)}%';
