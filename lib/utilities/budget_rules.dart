@@ -148,6 +148,27 @@ Map<String, double> roundAllocationToTotal(
   return rounded;
 }
 
+/// [ruleShares] adjusted to what each category really costs: every category
+/// gets its [spending] first, and only what is left over is shared by the
+/// rule. Spending above the total is scaled down to fit it.
+///
+/// The rule alone splits each group evenly, which gave Rent the same amount
+/// as Transit.
+Map<String, double> fitAllocationToSpending(
+  Map<String, double> ruleShares,
+  Map<String, double> spending,
+) {
+  double sum(Iterable<double> values) => values.fold(0.0, (a, b) => a + b);
+  final total = sum(ruleShares.values);
+  final spent = sum(ruleShares.keys.map((name) => spending[name] ?? 0));
+  if (total <= 0 || spent <= 0) return ruleShares;
+
+  final scale = spent > total ? total / spent : 1.0;
+  final leftOver = (total - spent * scale) / total;
+  return ruleShares.map((name, share) =>
+      MapEntry(name, (spending[name] ?? 0) * scale + share * leftOver));
+}
+
 // Calculate budget allocation for categories based on rule
 Map<String, double> calculateBudgetAllocation({
   required double totalBudget,

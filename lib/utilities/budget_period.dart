@@ -15,11 +15,14 @@ class BudgetPeriod {
   const BudgetPeriod._();
 
   /// [paceDelta] is budget-% used minus month-% elapsed, in points.
-  static BudgetPace pace(double usedPercent, double paceDelta) {
+  /// [projectedPercent] is the month-end estimate as a % of the budget: a
+  /// month due to finish within budget is on track however early the rent
+  /// went out, so the label never contradicts the estimate shown with it.
+  static BudgetPace pace(double usedPercent, double paceDelta,
+      {required double projectedPercent}) {
     if (usedPercent >= 100) return BudgetPace.over;
-    if (paceDelta > 15) return BudgetPace.fast;
-    if (usedPercent >= 80 || paceDelta > 6) return BudgetPace.watch;
-    return BudgetPace.onTrack;
+    if (projectedPercent <= 100) return BudgetPace.onTrack;
+    return paceDelta > 15 ? BudgetPace.fast : BudgetPace.watch;
   }
 
   static String keyFor(DateTime date) {

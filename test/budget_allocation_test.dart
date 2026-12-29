@@ -11,6 +11,29 @@ double sumAsEntered(Map<String, double> allocation) {
 }
 
 void main() {
+  group('fitAllocationToSpending', () {
+    final rule = {'Rent': 350.0, 'Transit': 350.0, 'Fun': 300.0};
+
+    test('covers real spending first, then shares what is left', () {
+      final fitted =
+          fitAllocationToSpending(rule, {'Rent': 600, 'Transit': 100});
+      // 300 left over, shared 35/35/30.
+      expect(fitted['Rent'], closeTo(705, 0.001));
+      expect(fitted['Transit'], closeTo(205, 0.001));
+      expect(fitted['Fun'], closeTo(90, 0.001));
+    });
+
+    test('spending above the budget is scaled to fit it', () {
+      final fitted = roundAllocationToTotal(
+          fitAllocationToSpending(rule, {'Rent': 1350, 'Fun': 650}), 1000);
+      expect(fitted, {'Rent': 675, 'Transit': 0, 'Fun': 325});
+    });
+
+    test('without spending the rule stands', () {
+      expect(fitAllocationToSpending(rule, {'Deleted': 90}), rule);
+    });
+  });
+
   group('roundAllocationToTotal', () {
     test('an even split of an indivisible total lands exactly on the total',
         () {

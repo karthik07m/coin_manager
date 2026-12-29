@@ -158,7 +158,7 @@ class _ManageBudgetScreenState extends State<ManageBudgetScreen> {
 
     if (widget.autoAllocateOnOpen && !_didAutoAllocateOnOpen) {
       _didAutoAllocateOnOpen = true;
-      _autoAllocateBudgets(showSnack: false);
+      await _autoAllocateBudgets(showSnack: false);
       seededFrom = null;
     }
 
@@ -273,7 +273,34 @@ class _ManageBudgetScreenState extends State<ManageBudgetScreen> {
     return double.tryParse(text) ?? 0.0;
   }
 
-  void _autoAllocateBudgets({bool showSnack = true}) {
+  /// What each category costs in a month: the larger of last month and this
+  /// month so far, so a bill not paid yet still counts.
+  Future<Map<String, double>> _typicalSpending(
+      List<Category> categories) async {
+    final provider = Provider.of<TransactionProvider>(context, listen: false);
+    final names = {for (final c in categories) c.id: c.name};
+    final typical = <String, double>{};
+    for (final month in [
+      DateTime(_selectedMonth.year, _selectedMonth.month - 1),
+      _selectedMonth,
+    ]) {
+      final spent = <String, double>{};
+      for (final t in await provider.getExpensesForRange(
+        startDate: BudgetPeriod.startOfMonth(month),
+        endDate: BudgetPeriod.endOfMonth(month),
+      )) {
+        final name = names[t.categoryId];
+        if (name == null) continue;
+        spent[name] = (spent[name] ?? 0) + provider.baseAmount(t);
+      }
+      spent.forEach((name, amount) {
+        if (amount > (typical[name] ?? 0)) typical[name] = amount;
+      });
+    }
+    return typical;
+  }
+
+  Future<void> _autoAllocateBudgets({bool showSnack = true}) async {
     final categoryProvider =
         Provider.of<CategoryProvider>(context, listen: false);
     final budgetProvider =
@@ -318,11 +345,16 @@ class _ManageBudgetScreenState extends State<ManageBudgetScreen> {
     }
 
     final rule = _selectedBudgetRule(settingsProvider);
+    final spending = await _typicalSpending(expenseCategories);
+    if (!mounted) return;
     final allocations = roundAllocationToTotal(
-      calculateBudgetAllocation(
-        totalBudget: baseAmount,
-        rule: rule,
-        categoryNames: categoryNames,
+      fitAllocationToSpending(
+        calculateBudgetAllocation(
+          totalBudget: baseAmount,
+          rule: rule,
+          categoryNames: categoryNames,
+        ),
+        spending,
       ),
       baseAmount,
     );
@@ -2005,7 +2037,7 @@ class _ManageBudgetScreenState extends State<ManageBudgetScreen> {
                 Text(
                   // Not the rule's percentages: with no savings category the
                   // whole budget is split, so "20% Savings" wasn't true.
-                  'Shares ${UtilityFunction.formatMoney(totalBudget, symbol: currencySymbol)} across your categories, with more for essentials.',
+                  'Shares ${UtilityFunction.formatMoney(totalBudget, symbol: currencySymbol)} across your categories, using your recent spending if there is any.',
                   style: AppTextStyles.bodySmall.copyWith(
                     color: context.textSecondary,
                   ),

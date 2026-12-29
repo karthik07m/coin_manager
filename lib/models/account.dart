@@ -69,6 +69,11 @@ class Account {
   /// Liability accounts (credit cards) count against net worth.
   bool get isLiability => type.isLiability;
 
+  /// Spent from, but opened at zero: the money it already held was never
+  /// entered, so a negative balance doesn't mean it is overdrawn.
+  bool get needsStartingBalance =>
+      !isLiability && initialBalance == 0 && currentBalance < 0;
+
   /// Credit remaining to spend on a card: limit − amount owed. Null unless
   /// this is a credit card with a positive limit set.
   double? get availableCredit {

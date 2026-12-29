@@ -259,7 +259,9 @@ void main() {
     expect(find.textContaining('Not counted: Open card'), findsOneWidget);
     await tester.drag(find.byType(ListView), const Offset(0, -300));
     await tester.pumpAndSettle();
-    expect(find.text('overdrawn'), findsOneWidget);
+    expect(find.text('no starting balance'), findsOneWidget);
+    expect(find.text('overdrawn'), findsNothing,
+        reason: 'it opened at zero, so nothing says it is');
     expect(find.textContaining('Enter your real balance'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

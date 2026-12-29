@@ -1,4 +1,6 @@
-import 'dart:ui';
+import 'dart:math' as math;
+
+import 'package:flutter/painting.dart';
 
 class CategoryAmount {
   final int id;
@@ -83,7 +85,53 @@ List<CategoryAmount> withDistinctColors(
 bool _looksLike(Color a, Color b) =>
     (a.r - b.r).abs() + (a.g - b.g).abs() + (a.b - b.b).abs() < 0.25;
 
-/// Readable label colour on top of a slice: white vanished on yellow.
-Color onSliceColor(Color slice) => slice.computeLuminance() > 0.45
+/// Readable label colour on top of a slice. 0.2 is where dark and white text
+/// contrast equally; a higher cut-off left white on orange, teal and grey.
+Color onSliceColor(Color slice) => slice.computeLuminance() > 0.2
     ? const Color(0xDD000000)
     : const Color(0xFFFFFFFF);
+
+/// A share of the total, written the same on the ring and in the list.
+String shareLabel(double percent) =>
+    percent > 0 && percent < 1 ? '<1%' : '${percent.round()}%';
+
+/// What a slice says: its share, under its name where both fit inside the
+/// ring. Slices under 5% are too thin for either.
+///
+/// [middle] is where the slice's centre points, in degrees clockwise from
+/// the right, and [inner] and [outer] are the ring's edges.
+String sliceTitle(
+  String name,
+  double percent, {
+  required double middle,
+  required double inner,
+  required double outer,
+  required TextStyle style,
+  TextScaler textScaler = TextScaler.noScaling,
+}) {
+  if (percent < 5) return '';
+  final share = shareLabel(percent);
+  if (percent < 15) return share;
+
+  final angle = middle * math.pi / 180;
+  final x = (math.cos(angle) * (inner + outer) / 2).abs();
+  final y = (math.sin(angle) * (inner + outer) / 2).abs();
+  bool fits(String text) {
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textAlign: TextAlign.center,
+      textDirection: TextDirection.ltr,
+      textScaler: textScaler,
+    )..layout();
+    final w = painter.width / 2, h = painter.height / 2;
+    painter.dispose();
+    // Farthest and nearest points of the text from the donut's centre.
+    return Offset(x + w, y + h).distance <= outer &&
+        Offset(math.max(x - w, 0), math.max(y - h, 0)).distance >= inner;
+  }
+
+  return [
+    '$name\n$share',
+    '${name.replaceAll(' ', '\n')}\n$share',
+  ].firstWhere(fits, orElse: () => share);
+}

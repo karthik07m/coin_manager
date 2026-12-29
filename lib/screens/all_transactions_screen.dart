@@ -423,20 +423,35 @@ class _AllTransactionsScreenState extends State<AllTransactionsScreen>
     }
   }
 
+  /// Names what is listed; "All Transactions" only when it really is.
+  String _title(BuildContext context) {
+    final account = _selectedAccountId == null
+        ? null
+        : context
+            .watch<AccountProvider>()
+            .getAccountById(_selectedAccountId!)
+            ?.name;
+    final category = _selectedCategoryId == null
+        ? null
+        : context
+            .watch<CategoryProvider>()
+            .categoryMap[_selectedCategoryId]
+            ?.name;
+    return account ??
+        category ??
+        (_categoryIds != null
+            ? '${_categoryIds!.length} categories'
+            : _accountIds != null
+                ? '${_accountIds!.length} accounts'
+                : 'All Transactions');
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(
-        title: Text(
-          (_selectedAccountId == null
-                  ? null
-                  : context
-                      .watch<AccountProvider>()
-                      .getAccountById(_selectedAccountId!)
-                      ?.name) ??
-              'All Transactions',
-        ),
+        title: Text(_title(context)),
         elevation: 0,
         actions: [
           IconButton(

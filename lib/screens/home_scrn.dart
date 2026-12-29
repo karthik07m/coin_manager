@@ -597,7 +597,9 @@ class _HomePageState extends State<HomePage> {
                               ),
                               style: AppTextStyles.bodyLarge.copyWith(
                                 // Owed or overdrawn is real money out, so red.
-                                color: isLiability || acc.currentBalance < 0
+                                color: isLiability ||
+                                        (acc.currentBalance < 0 &&
+                                            !acc.needsStartingBalance)
                                     ? AppColors.negative
                                     : context.textPrimary,
                                 fontWeight: FontWeight.w800,
@@ -610,9 +612,11 @@ class _HomePageState extends State<HomePage> {
                             Text(
                               isLiability
                                   ? 'Amount Owed'
-                                  : (acc.currentBalance < 0
-                                      ? 'Overdrawn'
-                                      : 'Balance'),
+                                  : acc.needsStartingBalance
+                                      ? 'No starting balance'
+                                      : (acc.currentBalance < 0
+                                          ? 'Overdrawn'
+                                          : 'Balance'),
                               style: AppTextStyles.caption.copyWith(
                                 color: context.textSecondary,
                                 fontSize: 9,

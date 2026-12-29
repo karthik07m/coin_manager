@@ -68,13 +68,13 @@ class _AccountsPieChartState extends State<AccountsPieChart>
   // and fills the space on tablets.
   double get _donutExtent {
     final size = MediaQuery.sizeOf(context);
-    final chartBox = context.chartHeight(fraction: 0.32, min: 220, max: 320);
+    final chartBox = context.chartHeight(fraction: 0.36, min: 240, max: 360);
     final widthBox = size.width - 80; // card + page horizontal padding
     return math.min(chartBox, widthBox);
   }
 
-  double get _centerSpaceRadius => (_donutExtent * 0.29).clamp(52.0, 92.0);
-  double get _sectionRadius => (_donutExtent * 0.19).clamp(34.0, 62.0);
+  double get _centerSpaceRadius => (_donutExtent * 0.24).clamp(48.0, 88.0);
+  double get _sectionRadius => (_donutExtent * 0.18).clamp(34.0, 66.0);
 
   @override
   Widget build(BuildContext context) {
@@ -213,7 +213,7 @@ class _AccountsPieChartState extends State<AccountsPieChart>
             // Pie Chart
             if (hasSelection && filteredTotal > 0)
               SizedBox(
-                height: context.chartHeight(fraction: 0.32, min: 220, max: 320),
+                height: context.chartHeight(fraction: 0.36, min: 240, max: 360),
                 child: AnimatedBuilder(
                   animation: _animation,
                   builder: (context, child) {
@@ -313,7 +313,7 @@ class _AccountsPieChartState extends State<AccountsPieChart>
                                   style: AppTextStyles.h2.copyWith(
                                     color: context.appAccentText,
                                     fontWeight: FontWeight.bold,
-                                    fontSize: 26,
+                                    fontSize: 22,
                                   ),
                                 ),
                                 const SizedBox(height: 6),
@@ -409,19 +409,12 @@ class _AccountsPieChartState extends State<AccountsPieChart>
 
                 return InkWell(
                   onTap: () {
-                    setState(() {
-                      if (isSelected) {
-                        _hiddenIds.add(account.id);
-                      } else {
-                        _hiddenIds.remove(account.id);
-                      }
-                      _touchedIndex = null;
-                    });
+                    HapticFeedback.selectionClick();
+                    _openTransactions(account.ids);
                   },
                   borderRadius: BorderRadius.circular(16),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 12),
+                    padding: const EdgeInsets.fromLTRB(2, 6, 14, 6),
                     decoration: BoxDecoration(
                       color: context.appBackground,
                       borderRadius: BorderRadius.circular(14),
@@ -434,11 +427,13 @@ class _AccountsPieChartState extends State<AccountsPieChart>
                     ),
                     child: Row(
                       children: [
-                        // Checkbox
+                        // Shows or hides it in the chart; the rest of the
+                        // row opens its transactions.
                         SizedBox(
-                          height: 24,
-                          width: 24,
+                          height: 48,
+                          width: 48,
                           child: Checkbox(
+                            semanticLabel: 'Show ${account.name} in the chart',
                             value: isSelected,
                             onChanged: (value) {
                               setState(() {
@@ -456,7 +451,6 @@ class _AccountsPieChartState extends State<AccountsPieChart>
                             ),
                           ),
                         ),
-                        const SizedBox(width: 12),
                         // Icon
                         Container(
                           padding: const EdgeInsets.all(8),
@@ -525,7 +519,7 @@ class _AccountsPieChartState extends State<AccountsPieChart>
                             const SizedBox(height: 2),
                             Text(
                               isSelected
-                                  ? '${percentage < 10 ? percentage.toStringAsFixed(1) : percentage.round()}%'
+                                  ? shareLabel(percentage)
                                   : 'Hidden',
                               style: AppTextStyles.bodySmall.copyWith(
                                 color: context.textSecondary,
@@ -534,6 +528,13 @@ class _AccountsPieChartState extends State<AccountsPieChart>
                               ),
                             ),
                           ],
+                        ),
+                        const SizedBox(width: 8),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          size: 20,
+                          color: (isSelected ? color : context.textSecondary)
+                              .withValues(alpha: 0.8),
                         ),
                       ],
                     ),
@@ -562,6 +563,7 @@ class _AccountsPieChartState extends State<AccountsPieChart>
 
     final sections = <PieChartSectionData>[];
     final anim = _animation.value;
+    var before = 0.0; // Share of the slices already placed.
 
     for (int i = 0; i < accounts.length; i++) {
       final acc = accounts[i];
@@ -573,18 +575,23 @@ class _AccountsPieChartState extends State<AccountsPieChart>
       final percentage =
           totalVisible > 0 ? (spentAmount / totalVisible * 100) : 0.0;
       final color = acc.color;
+      final titleStyle = AppTextStyles.bodySmall.copyWith(
+        color: onSliceColor(color),
+        fontWeight: FontWeight.bold,
+        fontSize: isTouched ? 14 : 12,
+      );
 
       sections.add(PieChartSectionData(
         color: color,
         value: spentAmount,
         radius: radius,
-        showTitle: percentage > 4,
-        title: '${percentage.round()}%',
-        titleStyle: AppTextStyles.bodySmall.copyWith(
-          color: onSliceColor(color),
-          fontWeight: FontWeight.bold,
-          fontSize: isTouched ? 14 : 12,
-        ),
+        title: sliceTitle(acc.name, percentage,
+            middle: 270 + (before + percentage / 2) * 3.6,
+            inner: _centerSpaceRadius,
+            outer: _centerSpaceRadius + radius,
+            style: titleStyle,
+            textScaler: MediaQuery.textScalerOf(context)),
+        titleStyle: titleStyle,
         badgeWidget: acc.id == otherSliceId
             ? (anim >= 0.99
                 ? OtherSliceLabel(
@@ -593,12 +600,17 @@ class _AccountsPieChartState extends State<AccountsPieChart>
                     onTap: () => _openTransactions(acc.ids),
                   )
                 : null)
-            : isTouched
-                ? _buildBadge(acc.icon)
+            : isTouched || (anim >= 0.99 && percentage.round() >= 6)
+                ? SliceBadge(
+                    color: color,
+                    large: isTouched,
+                    icon: (size) =>
+                        Icon(_getIconData(acc.icon), size: size, color: color),
+                  )
                 : null,
-        // The label sits clear of the ring; icons sit on its edge.
-        badgePositionPercentageOffset: acc.id == otherSliceId ? 1.25 : .98,
+        badgePositionPercentageOffset: 1.35,
       ));
+      before += percentage;
     }
 
     // Dummy section for sweep animation
@@ -622,28 +634,6 @@ class _AccountsPieChartState extends State<AccountsPieChart>
     }
 
     return sections;
-  }
-
-  Widget _buildBadge(String iconName) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Theme.of(context).scaffoldBackgroundColor,
-        shape: BoxShape.circle,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.2),
-            blurRadius: 4,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      padding: const EdgeInsets.all(6),
-      child: Icon(
-        _getIconData(iconName),
-        size: 16,
-        color: context.textPrimary,
-      ),
-    );
   }
 
   /// Null opens every account.
