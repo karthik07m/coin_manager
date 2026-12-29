@@ -387,4 +387,76 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.byTooltip('Send').hitTestable(), findsOneWidget);
   });
+
+  testWidgets('a long reply opens at its question, with a way to the end',
+      (tester) async {
+    await initialize(tester, 390);
+    tester.view.physicalSize = const Size(390, 600);
+    await tester.pumpWidget(harness(const AiAssistantScreen(), tab: 4));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('What can you do?'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'help');
+    await tester.testTextInput.receiveAction(TextInputAction.send);
+    await tester.pumpAndSettle();
+    expect(assistant.messages.last.text.length, greaterThan(400));
+    expect(find.text('help').hitTestable(), findsOneWidget);
+    await tester.tap(find.byTooltip('Go to latest'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Go to latest'), findsNothing);
+    await tester.tap(find.byTooltip('New chat'));
+    await tester.pumpAndSettle();
+    expect(find.text('What can I help with?'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final (width, scale) in [(390.0, 1.0), (320.0, 1.5)]) {
+    testWidgets('assistant drafts an expense at ${width.toInt()}dp x$scale',
+        (tester) async {
+      await initialize(tester, width);
+      assistant = AiAssistantProvider(lastCategoryFor: (_, __) async => null);
+      await tester
+          .pumpWidget(harness(const AiAssistantScreen(), scale: scale, tab: 4));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('New chat'), findsNothing);
+
+      await tester.enterText(find.byType(TextField), 'coffee 5');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await capture(tester, 'assistant-draft-${width.toInt()}');
+      expect(assistant.pendingDraft!.amount, 5);
+      expect(find.text('coffee 5'), findsOneWidget);
+      // A short chat starts at the top, not above the message box.
+      if (scale == 1) {
+        expect(tester.getTopLeft(find.text('coffee 5')).dy, lessThan(120));
+      }
+      expect(find.text('Save').hitTestable(), findsOneWidget);
+
+      // The amount is edited where it stands.
+      await tester.enterText(find.widgetWithText(TextField, '5'), '6.50');
+      expect(assistant.pendingDraft!.amount, 6.5);
+
+      await tester.tap(find.byTooltip('Change category'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Food & drink').last);
+      await tester.pumpAndSettle();
+      expect(assistant.pendingDraft!.categoryId, 1);
+      expect(assistant.pendingDraft!.needsCategoryReview, isFalse);
+
+      // Large text on a small phone: the card can need a scroll.
+      await tester.ensureVisible(find.text('Discard'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Discard'));
+      await tester.pumpAndSettle();
+      expect(assistant.pendingDraft, isNull);
+      expect(find.text('Save'), findsNothing);
+
+      await tester.tap(find.byTooltip('New chat'));
+      await tester.pumpAndSettle();
+      expect(find.text('What can I help with?'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
 }
