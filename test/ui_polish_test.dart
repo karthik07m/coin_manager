@@ -336,7 +336,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('all five navigation destinations remain reachable at 320dp',
+  testWidgets('all six navigation destinations remain reachable at 320dp',
       (tester) async {
     await initialize(tester, 320);
     final selected = <int>[];
@@ -348,11 +348,28 @@ void main() {
       'Budget',
       'Charts',
       'AI',
+      'Settings',
     ]) {
       await tester.tap(find.text(label));
     }
-    expect(selected, [0, 1, 2, 3, 4]);
+    expect(selected, [0, 1, 2, 3, 4, 5]);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the side bar fits all destinations on a short wide screen',
+      (tester) async {
+    await initialize(tester, 900);
+    tester.view.physicalSize = const Size(900, 360);
+    final selected = <int>[];
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: Row(children: [
+      CustomNavBar.rail(selectedIndex: 0, onItemSelected: selected.add),
+    ]))));
+    expect(tester.takeException(), isNull);
+    await tester.ensureVisible(find.text('Settings'));
+    await tester.tap(find.text('Settings'));
+    expect(selected, [5]);
   });
 
   testWidgets('balance handles large values and month selection at 320dp',

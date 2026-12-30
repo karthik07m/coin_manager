@@ -5,6 +5,7 @@ import 'home_scrn.dart';
 import 'transaction_list.dart';
 import 'charts_screen.dart';
 import 'monthly_budget_screen.dart';
+import 'setting.dart';
 import 'ai_assistant_screen.dart';
 import 'transaction_form.dart';
 import 'package:provider/provider.dart';
@@ -65,6 +66,7 @@ class BottomNavBarState extends State<MenuScrn>
         reserveBottomNavigationSpace: true,
         onOpenCharts: () => _onItemTapped(3),
       ),
+      const SettingsScreen(),
     ];
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadAndCheckRecurring();
@@ -284,9 +286,10 @@ class BottomNavBarState extends State<MenuScrn>
         ],
       ))),
       ]),
-      // AI (4) has its own input. From 1140 wide the button sits in the
-      // margin beside the 900-wide content, so it never needs to hide.
-      floatingActionButton: _selectedIndex == 4 ||
+      // AI (4) has its own input and Settings (5) has nothing to add. From
+      // 1140 wide the button sits in the margin beside the 900-wide content,
+      // so it never needs to hide.
+      floatingActionButton: _selectedIndex >= 4 ||
               (!_showAdd && context.screenWidth < 1140)
           ? null
           : FloatingActionButton(
