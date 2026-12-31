@@ -233,7 +233,8 @@ class _CalculatorBottomSheetState extends State<_CalculatorBottomSheet> {
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
       ),
       child: SafeArea(
-        child: Padding(
+        // Only a very short window needs to scroll; the keys shrink first.
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -350,12 +351,16 @@ class _CalculatorBottomSheetState extends State<_CalculatorBottomSheet> {
   Widget _buildKey(BuildContext context, String key) {
     final isOperator = ['+', '-', '×', '÷'].contains(key);
     final isBackspace = key == '⌫';
+    // Not square: on a wide screen square keys push Done off the bottom. The
+    // rest of the sheet takes about 420.
+    final height =
+        ((MediaQuery.sizeOf(context).height - 420) / 4).clamp(48.0, 64.0);
 
     return Expanded(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6),
-        child: AspectRatio(
-          aspectRatio: 1,
+        child: SizedBox(
+          height: height,
           child: Material(
             color: isOperator
                 ? context.appAccent.withValues(alpha: 0.15)

@@ -23,7 +23,6 @@ import 'package:flutter/services.dart';
 import '../models/account.dart';
 import 'account_management_screen.dart';
 import 'all_transactions_screen.dart';
-import 'setting.dart';
 import '../widgets/tappable.dart';
 
 class HomePage extends StatefulWidget {
@@ -282,12 +281,6 @@ class _HomePageState extends State<HomePage> {
   ) {
     if (!settingsProvider.hasVisibleHomeWidgets) {
       return Column(children: [
-        // Settings is where the hidden cards are switched back on.
-        const Align(
-          alignment: Alignment.centerRight,
-          child: Padding(
-              padding: EdgeInsets.all(12), child: _SettingsButton()),
-        ),
         const IndiaSetupCard(),
         _buildAllWidgetsHiddenState(context),
       ]);
@@ -314,7 +307,6 @@ class _HomePageState extends State<HomePage> {
                   ],
                 ),
               ),
-              const _SettingsButton(),
             ],
           ),
         ),
@@ -653,16 +645,4 @@ class _HomePageState extends State<HomePage> {
         return Icons.account_balance_wallet;
     }
   }
-}
-
-class _SettingsButton extends StatelessWidget {
-  const _SettingsButton();
-
-  @override
-  Widget build(BuildContext context) => IconButton(
-        tooltip: 'Settings',
-        icon: Icon(Icons.settings_outlined, color: context.textPrimary),
-        onPressed: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const SettingsScreen())),
-      );
 }
